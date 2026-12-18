@@ -311,7 +311,8 @@ bench-report: venv
 # --- LunaMoth (LUNAMOTH.md) ---------------------------------------------------
 OLV ?= ../upstream/Open-LLM-VTuber
 LUNAMOTH_TESTS := tests/test_character_tap.py tests/test_lunamoth_core.py tests/test_lunamoth_runtime.py \
-	tests/test_lunamoth_persona_prompt.py tests/test_lunamoth_brain_e2e.py
+	tests/test_lunamoth_persona_prompt.py tests/test_lunamoth_brain_e2e.py \
+	tests/test_lunamoth_cards.py tests/test_lunamoth_live2d.py
 
 .PHONY: lunamoth lunamoth-demo lunamoth-test pet pet-app
 lunamoth:

@@ -1,4 +1,4 @@
-"""lunamoth: serve | mcp | say | card | doctor"""
+"""lunamoth: serve | mcp | say | card | doctor | live2d"""
 
 from __future__ import annotations
 
@@ -112,8 +112,52 @@ def cmd_doctor(args) -> int:
     return 1 if problems else 0
 
 
+def cmd_live2d(args) -> int:
+    """list / download / import / remove. With --json, one JSON object per line (the pet reads these)."""
+    from . import live2d
+
+    base = Path(args.home).expanduser() if args.home else None
+
+    def emit(obj: dict, text: str) -> None:
+        print(json.dumps(obj, ensure_ascii=False) if args.json else text, flush=True)
+
+    try:
+        if args.action == "list":
+            rows = live2d.listing(base)
+            if args.json:
+                print(json.dumps(rows, ensure_ascii=False))
+            else:
+                for r in rows:
+                    mark = "*" if r["installed"] else " "
+                    print(f"{mark} {r['id']:10} {r['title']:16} {r['mb']:>4} MB  {r['note']}")
+                print(f"\n* installed, in {live2d.models_dir(base)}")
+            return 0
+        if not args.target:
+            raise ValueError(f"{args.action} needs a model id or folder")
+        if args.action == "download":
+            path = live2d.download(
+                args.target,
+                base,
+                progress=lambda mid, i, n: emit(
+                    {"event": "progress", "id": mid, "done": i, "total": n}, f"{mid} {i}/{n}"
+                ),
+            )
+            emit({"event": "done", "id": args.target, "path": str(path)}, f"installed {args.target}: {path}")
+        elif args.action == "import":
+            mid = live2d.import_model(Path(args.target), args.name, base)
+            emit({"event": "done", "id": mid}, f"imported as {mid}")
+        elif args.action == "remove":
+            live2d.remove(args.target, base)
+            emit({"event": "done", "id": args.target}, f"removed {args.target}")
+        return 0
+    except Exception as e:  # report every failure the same way, for the pet and for people
+        emit({"event": "error", "message": str(e)}, f"error: {e}")
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     ap = argparse.ArgumentParser(prog="lunamoth", description="A character on top of Freefall.")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -126,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--card", help="SillyTavern card (.json or .png)")
     p.add_argument("--tts", choices=["silent", "fake", "macos-say", "openai-compat"])
     p.add_argument("--olv-dir", help="Open-LLM-VTuber checkout with its frontend")
-    p.add_argument("--model", help="Live2D model name from model_dict.json")
+    p.add_argument("--model", help="Live2D model id (lunamoth live2d list)")
     p.set_defaults(fn=cmd_serve)
 
     p = sub.add_parser("mcp", help="MCP tools over stdio (needs lunamoth serve running)")
@@ -151,6 +195,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--olv-dir")
     p.add_argument("--model")
     p.set_defaults(fn=cmd_doctor)
+
+    p = sub.add_parser("live2d", help="Live2D models: list, download a free sample, import your own, remove")
+    p.add_argument("action", choices=["list", "download", "import", "remove"])
+    p.add_argument("target", nargs="?", help="model id (download/remove) or a folder with a .model3.json (import)")
+    p.add_argument("--name", help="id for an imported model")
+    p.add_argument("--home", help="where models live (default: LUNAMOTH_HOME)")
+    p.add_argument("--json", action="store_true", help="JSON lines, for the pet app")
+    p.set_defaults(fn=cmd_live2d)
 
     args = ap.parse_args(argv)
     return args.fn(args)

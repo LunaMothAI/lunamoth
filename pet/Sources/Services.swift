@@ -8,17 +8,19 @@ import Foundation
 
 enum ServiceState: Equatable {
     case stopped, starting, running, external
+    case downloading(String)
     case needsKey, failed(String)
 
     var isUp: Bool { self == .running || self == .external }
     var label: String {
         switch self {
-        case .stopped: return "已停止"
-        case .starting: return "正在启动…"
-        case .running: return "运行中"
-        case .external: return "运行中（在别处启动）"
-        case .needsKey: return "需要 OpenRouter API Key"
-        case .failed(let why): return "没能启动：\(why)"
+        case .stopped: return T("已停止", "Stopped")
+        case .starting: return T("正在启动…", "Starting…")
+        case .running: return T("运行中", "Running")
+        case .external: return T("运行中（在别处启动）", "Running (started elsewhere)")
+        case .downloading(let what): return T("正在下载 \(what)…", "Downloading \(what)…")
+        case .needsKey: return T("需要 OpenRouter API Key", "Needs an OpenRouter API key")
+        case .failed(let why): return T("没能启动：\(why)", "Could not start: \(why)")
         }
     }
 }
@@ -32,6 +34,7 @@ final class Services: ObservableObject {
     @Published private(set) var launched: String?
 
     let store: SettingsStore
+    var models: ModelStore?
     var onCharacterUp: (() -> Void)?
     private var procs: [String: Process] = [:]
     /// Services this app started in an earlier run (found by their pid files).
@@ -46,7 +49,10 @@ final class Services: ObservableObject {
         poll()
     }
 
-    var anyUp: Bool { character.isUp || brain.isUp || character == .starting || brain == .starting }
+    var anyUp: Bool {
+        if case .downloading = character { return true }
+        return character.isUp || brain.isUp || character == .starting || brain == .starting
+    }
     var ours: Bool { !procs.isEmpty || !adopted.isEmpty }
     private func mine(_ key: String) -> Bool { procs[key] != nil || adopted[key] != nil }
 
@@ -67,12 +73,30 @@ final class Services: ObservableObject {
     // MARK: start / stop
 
     func start() {
+        // The chosen Live2D model first: a free sample that is not here yet is fetched before the character starts.
+        if let models, !character.isUp, !models.isInstalled(store.s.live2dModel),
+           let row = models.rows.first(where: { $0.id == store.s.live2dModel && $0.sample })
+        {
+            character = .downloading(row.title)
+            models.download(row.id) { [weak self] _ in
+                guard let self else { return }
+                self.character = .stopped
+                self.launchAll()
+            }
+            return
+        }
+        launchAll()
+    }
+
+    private func launchAll() {
         let s = store.s
         try? FileManager.default.createDirectory(at: store.logs, withIntermediateDirectories: true)
         var common = s.env
         common["PYTHONUNBUFFERED"] = "1"
-        common["LUNAMOTH_USER"] = s.userName
-        if !s.cardPath.isEmpty { common["LUNAMOTH_CARD"] = s.cardPath }
+        common["LUNAMOTH_HOME"] = store.dir.path
+        common["LUNAMOTH_UI_LANG"] = s.lang.rawValue
+        if !s.userName.trimmingCharacters(in: .whitespaces).isEmpty { common["LUNAMOTH_USER"] = s.userName }
+        if !store.cardFile.isEmpty { common["LUNAMOTH_CARD"] = store.cardFile }
 
         if !character.isUp {
             if let exe = store.bin("lunamoth") {
@@ -87,7 +111,7 @@ final class Services: ObservableObject {
                 if !s.olvDir.isEmpty { args += ["--olv-dir", s.olvDir] }
                 launch("lunamoth", exe, args, env) { self.character = $0 }
             } else {
-                character = .failed("找不到 .venv/bin/lunamoth")
+                character = .failed(T("找不到 .venv/bin/lunamoth", "cannot find .venv/bin/lunamoth"))
             }
         }
 
@@ -107,7 +131,7 @@ final class Services: ObservableObject {
                 ]
                 launch("freefall", exe, args, env) { self.brain = $0 }
             } else {
-                brain = .failed("找不到 .venv/bin/freefall")
+                brain = .failed(T("找不到 .venv/bin/freefall", "cannot find .venv/bin/freefall"))
             }
         }
         launched = fingerprint()
@@ -193,7 +217,9 @@ final class Services: ObservableObject {
                 self.procs[key] = nil
                 self.writePid(key, nil)
                 let asked = self.stopping.remove(key) != nil
-                set(asked || proc.terminationStatus == 0 ? .stopped : .failed("退出码 \(proc.terminationStatus)，详见日志"))
+                set(asked || proc.terminationStatus == 0
+                    ? .stopped
+                    : .failed(T("退出码 \(proc.terminationStatus)，详见日志", "exit code \(proc.terminationStatus), see the log")))
                 if self.procs.isEmpty { self.launched = nil }
             }
         }
@@ -271,7 +297,9 @@ final class Services: ObservableObject {
     func quiet() { post("/v1/interrupt") }
 
     func preview() {
-        let who = name.isEmpty ? "我" : "我是\(name)"
-        post("/v1/say", ["text": "[joy] 你好呀，\(who)。现在听得到吗？", "interrupt": true])
+        let line = uiLang == .zh
+            ? "[joy] 你好呀，\(name.isEmpty ? "我在这儿" : "我是\(name)")。现在听得到吗？"
+            : "[joy] Hi, \(name.isEmpty ? "it's me" : "I'm \(name)"). Can you hear me?"
+        post("/v1/say", ["text": line, "interrupt": true])
     }
 }

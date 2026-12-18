@@ -1,4 +1,4 @@
-# LunaMoth 月蛾
+# LunaMoth V1
 
 > 住在 macOS 桌面上的 Freefall。你说一句，她去点、去打字；她想跟你说话时，不再把字打在屏幕上，而是站在桌面角落里开口说，头顶冒出气泡，嘴型跟着声音动；你一插话，她就停下。
 
@@ -17,11 +17,7 @@ git clone https://github.com/LunaMothAI/lunamoth && cd lunamoth
 git switch character/scaffold
 uv venv --python 3.13 .venv && uv pip install -e ".[dev]" --python .venv/bin/python
 
-# Live2D 模型和 Cubism Core 从 Open-LLM-VTuber 的仓库读取（不放进本仓库）
-git clone --depth 1 --recurse-submodules --shallow-submodules \
-  https://github.com/Open-LLM-VTuber/Open-LLM-VTuber.git ../upstream/Open-LLM-VTuber
-
-make pet                                   # 编译并打开桌宠，它会自己启动角色服务
+make pet                                   # 编译并打开桌宠：第一次会下载 Hiyori 模型，然后启动角色服务
 .venv/bin/python scripts/lunamoth_demo.py  # 回放一段 Freefall 事件：她会说话、换表情、被打断
 LUNAMOTH_CARD=card.json .venv/bin/python scripts/lunamoth_brain_smoke.py "打开系统设置"
                                            # 真实的 Freefall brain + 脚本模型，dry-run
@@ -29,13 +25,27 @@ LUNAMOTH_CARD=card.json .venv/bin/python scripts/lunamoth_brain_smoke.py "打开
 
 编译桌宠只需要 Command Line Tools（`xcode-select --install`），不需要 Xcode。没有 Live2D 模型时，桌宠会换成一只内置的小飞蛾。
 
+## 默认角色和形象
+
+- **角色**：OpenChara 的 Quinn（小Q），LunaMoth 项目的数字实习生。`cards/quinn/` 里有中文 `quinn.zh.json` 和英文 `quinn.en.json` 两张卡，都是标准的 Character Card V2 格式（兼容 SillyTavern），Apache-2.0。默认用哪张看系统语言；在设置里可以换成任何一张 .json 或 .png 卡。切换界面语言不会更换角色卡
+- **从卡片里读什么**：人设字段（system_prompt、description、personality、scenario、mes_example、post_history_instructions）、开场白、世界书里常驻（`constant`）的条目（最多 1500 字），以及 `extensions.chara.user_name`（卡片怎么称呼你）。不读 `alternate_greetings`，也不按关键词触发世界书条目，不做酒馆那一套 harness
+- **形象**：Live2D 官方的免费样例模型。默认只下载 **Hiyori（桃濑日和）**，也就是 Neuro-sama 早期用的那个模型。另外七个（Haru、Mao、Natori、Rice、Ren、Mark、Wanko）在设置 → 形象里点一下就能下载，也可以导入你自己的 Cubism 3/4/5 模型（带 `.model3.json` 的文件夹）
+- 模型和 Live2D Cubism Core 都是在你自己的机器上从 Live2D 官方下载的，遵循 Live2D 的许可，不放进本仓库。命令行同样能用：
+
+```bash
+.venv/bin/lunamoth live2d list
+.venv/bin/lunamoth live2d download natori
+.venv/bin/lunamoth live2d import ~/Downloads/MyModel
+```
+
 ## 桌宠怎么用
 
 - **菜单栏的飞蛾**（单色模板图标，和 OpenChara 同一只）：实心表示服务在运行，变淡表示已停止。菜单里能看到角色和大脑的状态，可以启动或停止 LunaMoth、显示或隐藏桌宠、打开日志、打开设置（⌘,）、退出
-- **桌宠本身**：拖动可以移动，双击可以打字给她；右键菜单里有：跟她说话、让她安静、大小（小 / 中 / 大）、保持在最前、回到右下角、启动或停止、设置、隐藏
-- **设置窗口**（四个标签页）
-  - 通用：服务状态，启动、停止、重启，打开 LunaMoth 时自动启动服务，登录时打开，Live2D 模型来源，端口
-  - 角色：选角色卡（会显示名字和开场白）、你的称呼、附加 Prompt、Live2D 模型名
+- **桌宠本身**：拖动可以移动，双击可以打字给她；右键菜单里有：跟她说话、让她安静、大小（小 / 中 / 大）、保持在最前、回到右下角、更换形象、启动或停止、设置、隐藏
+- **设置窗口**（五个标签页，中英文界面，默认跟随系统语言）
+  - 通用：服务状态，启动、停止、重启，界面语言，打开 LunaMoth 时自动启动服务，登录时打开，端口，版本号
+  - 角色：角色卡（默认、小Q、Quinn，或其他卡片），会显示头像、名字和开场白；你的称呼；附加 Prompt
+  - 形象：选择 Live2D 模型、下载、导入、移除
   - 模型：OpenRouter API Key（存在钥匙串里）、规划模型、安全检查、语音识别和语言
   - 语音：TTS 引擎（占位音 / 静音 / macOS 朗读 / OpenAI 兼容接口）、接口地址、模型、音色、Key，以及试听按钮
 - 设置改了会自动保存；如果服务正在运行，设置窗口顶部会提示“重启服务”，点一下就生效
@@ -72,8 +82,10 @@ claude mcp add lunamoth -- lunamoth mcp      # 让桌宠说话、换表情
 | `LUNAMOTH_PROMPT` | 不设置 | 附加 Prompt，放在角色卡之后、Freefall 的 prompt 之前 |
 | `LUNAMOTH_TTS` | `fake` | `fake`（几乎无声的占位音，嘴会动）· `silent` · `macos-say` · `openai-compat` |
 | `LUNAMOTH_TTS_BASE_URL` / `_MODEL` / `_VOICE` / `_API_KEY` | | openai-compat 用 |
-| `LUNAMOTH_OLV_DIR` | | Open-LLM-VTuber 仓库所在目录（Live2D 模型、Cubism Core） |
-| `LUNAMOTH_LIVE2D_MODEL` | `mao_pro` | model_dict.json 里的模型名 |
+| `LUNAMOTH_HOME` | `~/Library/Application Support/LunaMoth`（桌宠用 `.lunamoth/`） | Live2D 模型和 Cubism Core 的存放目录 |
+| `LUNAMOTH_LIVE2D_MODEL` | `hiyori` | `lunamoth live2d list` 里的模型 id |
+| `LUNAMOTH_UI_LANG` | 跟随系统 | 桌宠页面的语言，`zh` 或 `en` |
+| `LUNAMOTH_OLV_DIR` | | 可选：Open-LLM-VTuber 仓库，用它的模型和网页前端 |
 | `LUNAMOTH_ACKS` | `0` | 设为 1 时，任务开始和结束会说一句固定的应答 |
 | `LUNAMOTH_PORT` | `12393` | |
 | `LUNAMOTH_TOKEN` | | 控制 API 和 tap 的 Bearer token |
@@ -87,4 +99,4 @@ make lunamoth-test     # 44 项：tap、角色卡 prompt、Director、Speaker、
 
 ## 许可
 
-代码：MIT（与 Freefall 相同，见 LICENSE）。`src/lunamoth/pet_web/vendor` 里的 pixi.js 和 pixi-live2d-display 是 MIT。Live2D Cubism Core 和示例模型遵循 Live2D 自己的许可，运行时从 Open-LLM-VTuber 的仓库读取，不放进本仓库。
+代码：MIT（与 Freefall 相同，见 LICENSE）。`src/lunamoth/pet_web/vendor` 里的 pixi.js 和 pixi-live2d-display 是 MIT。`cards/quinn` 和 `pet/Assets` 来自 OpenChara，Apache-2.0。Live2D Cubism Core 和样例模型遵循 Live2D 自己的许可（Proprietary Software License、Free Material License），在你的机器上从 Live2D 官方下载，不放进本仓库。

@@ -1,7 +1,7 @@
 """The desktop pet's stage: a tiny protocol for pet/ (the macOS app's web view).
 
 Server -> pet
-  {"type": "hello", "name", "model": {url, kScale, ...} | null, "greeting": str | null}
+  {"type": "hello", "name", "model": {url, kScale, ...} | null, "greeting": str | null, "lang": "zh" | "en"}
   {"type": "speak", "id", "text", "audio": base64 WAV | null, "expression": int | null, "seconds"}
   {"type": "emote", "expression": int}
   {"type": "bubble", "text", "role"}          a line shown, not spoken
@@ -40,12 +40,14 @@ class PetStage:
         name: str = "LunaMoth",
         emotion_map: dict[str, int] | None = None,
         greeting: str | None = None,
+        lang: str = "zh",
         playback_grace: float = 2.0,
     ):
         self.model_info = model_info if model_info and model_info.get("url") else None
         self.name = name
         self.emotion_map = {**((model_info or {}).get("emotionMap") or {}), **(emotion_map or {})}
         self.greeting = greeting or None
+        self.lang = lang
         self.playback_grace = playback_grace
         self.clients: dict[str, WebSocket] = {}
         self.reports: dict[str, dict] = {}
@@ -60,7 +62,13 @@ class PetStage:
         self.clients[uid] = ws
         try:
             await ws.send_json(
-                {"type": "hello", "name": self.name, "model": self.model_info, "greeting": self.greeting}
+                {
+                    "type": "hello",
+                    "name": self.name,
+                    "model": self.model_info,
+                    "greeting": self.greeting,
+                    "lang": self.lang,
+                }
             )
             if not self._greeted:
                 self._greeted = True

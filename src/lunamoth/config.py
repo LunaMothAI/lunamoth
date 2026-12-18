@@ -23,7 +23,10 @@ class Settings:
     tts_key_env: str = "LUNAMOTH_TTS_API_KEY"
     # An Open-LLM-VTuber checkout: its frontend/, live2d-models/ and model_dict.json are served as the stage.
     olv_dir: Path | None = None
-    live2d_model: str = "mao_pro"
+    # A model id from `lunamoth live2d list` (LUNAMOTH_HOME/live2d-models), else one from olv_dir.
+    live2d_model: str = "hiyori"
+    # Where downloaded Live2D models and the Cubism Core live (live2d.home() when None).
+    home: Path | None = None
     # Canned spoken acknowledgements when a task starts and finishes. Off by
     # default: the character only says what the model says (the card is the persona).
     acks: bool = False
@@ -48,6 +51,7 @@ class Settings:
             tts_model=e.get("LUNAMOTH_TTS_MODEL", cls.tts_model),
             tts_voice=e.get("LUNAMOTH_TTS_VOICE", cls.tts_voice),
             olv_dir=path("LUNAMOTH_OLV_DIR"),
+            home=path("LUNAMOTH_HOME"),
             live2d_model=e.get("LUNAMOTH_LIVE2D_MODEL", cls.live2d_model),
             acks=e.get("LUNAMOTH_ACKS", "0") in ("1", "true", "yes", "on"),
             token=e.get("LUNAMOTH_TOKEN", ""),

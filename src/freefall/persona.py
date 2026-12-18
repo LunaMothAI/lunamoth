@@ -18,29 +18,33 @@ log = logging.getLogger("freefall.persona")
 ENV = "LUNAMOTH_CARD"
 
 
-def _macros(text: str, name: str) -> str:
-    user = os.environ.get("LUNAMOTH_USER", "").strip() or "the user"
+def _macros(text: str, name: str, card_user: str = "") -> str:
+    user = os.environ.get("LUNAMOTH_USER", "").strip() or card_user or "the user"
     for a, b in (("{{char}}", name), ("{{user}}", user), ("<BOT>", name), ("<USER>", user)):
         text = text.replace(a, b).replace(a.lower(), b)
     return text.strip()
 
 
 def render(card) -> str:
-    """The card as plain text, in the order SillyTavern puts it in a prompt."""
+    """The card as plain text: who they are, then their world, then how they talk."""
     name = card.name
+    user = getattr(card, "user_name", "")
+    world = "\n".join(f"- {w}" for w in getattr(card, "world", []) or [])
     parts = [f"# {name}"]
     if card.system_prompt:
-        parts.append(_macros(card.system_prompt, name))
+        parts.append(_macros(card.system_prompt, name, user))
     for label, value in (
         ("", card.description),
         ("Personality", card.personality),
         ("Scenario", card.scenario),
+        ("World", world),
         ("Example dialogue", card.mes_example),
     ):
         if value.strip():
-            parts.append(f"{label}: {_macros(value, name)}" if label else _macros(value, name))
+            text = _macros(value, name, user)
+            parts.append(f"{label}:\n{text}" if label == "World" else f"{label}: {text}" if label else text)
     if card.post_history_instructions:
-        parts.append(_macros(card.post_history_instructions, name))
+        parts.append(_macros(card.post_history_instructions, name, user))
     return "\n\n".join(parts)
 
 
@@ -77,5 +81,5 @@ def apply(prompt: str, card=None) -> str:
     more = extra()
     if card is None:
         return f"{more}\n\n---\n\n{prompt}" if more else prompt
-    head = render(card) + (f"\n\n{_macros(more, card.name)}" if more else "")
+    head = render(card) + (f"\n\n{_macros(more, card.name, getattr(card, 'user_name', ''))}" if more else "")
     return head + "\n\n---\n\n" + prompt.replace("You are Freefall", f"You are {card.name}", 1)

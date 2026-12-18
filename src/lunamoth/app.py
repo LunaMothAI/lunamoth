@@ -18,6 +18,7 @@ import hmac
 import json
 import logging
 import os
+import re
 from pathlib import Path
 
 from starlette.applications import Starlette
@@ -28,6 +29,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from . import emotion as emo
+from . import live2d
 from .config import Settings
 from .persona import load_persona
 from .runtime import Character
@@ -150,7 +152,12 @@ def build_app(settings: Settings, character: Character) -> Starlette:
             routes.append(WebSocketRoute("/client-ws", sub.serve))
     routes.append(Mount("/pet", StaticFiles(directory=PET_WEB, html=True), name="pet"))
     olv = settings.olv_dir
-    if olv and (olv / "frontend" / "libs").is_dir():
+    base = settings.home or live2d.home()
+    live2d.models_dir(base).mkdir(parents=True, exist_ok=True)
+    routes.append(Mount("/models", StaticFiles(directory=live2d.models_dir(base)), name="models"))
+    if live2d.core_path(base).is_file():
+        routes.append(Mount("/libs", StaticFiles(directory=live2d.core_path(base).parent), name="libs"))
+    elif olv and (olv / "frontend" / "libs").is_dir():
         routes.append(Mount("/libs", StaticFiles(directory=olv / "frontend" / "libs"), name="libs"))
     if olv and (olv / "live2d-models").is_dir():
         routes.append(Mount("/live2d-models", StaticFiles(directory=olv / "live2d-models"), name="live2d"))
@@ -172,15 +179,60 @@ def build_app(settings: Settings, character: Character) -> Starlette:
     return Starlette(routes=routes, lifespan=lifespan)
 
 
+_STAGE_DIRECTION = re.compile(r"^\s*[（(][^（()）]*[)）]\s*$")
+
+
+def spoken_greeting(text: str) -> str:
+    """first_mes without its stage directions: lines that are only "(...)" are scenery, not speech."""
+    lines = [ln for ln in text.splitlines() if not _STAGE_DIRECTION.match(ln)]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def resolve_model(settings: Settings) -> dict:
+    """The chosen model: a downloaded or imported one first, then Open-LLM-VTuber's, then any we have."""
+    base = settings.home or live2d.home()
+    got = live2d.model_info(settings.live2d_model, base)
+    if got:
+        return got
+    if settings.olv_dir and settings.live2d_model in {m.get("name") for m in _olv_models(settings.olv_dir)}:
+        return load_model_info(settings.olv_dir, settings.live2d_model)
+    for mid in live2d.installed(base):
+        log.warning("Live2D model %r is not installed; showing %r", settings.live2d_model, mid)
+        return live2d.model_info(mid, base) or {}
+    if settings.olv_dir:
+        return load_model_info(settings.olv_dir, settings.live2d_model)
+    log.warning("no Live2D model installed (lunamoth live2d download %s); showing the built-in moth", live2d.DEFAULT)
+    return {}
+
+
+def _olv_models(olv: Path) -> list[dict]:
+    try:
+        got = json.loads((olv / "model_dict.json").read_text(encoding="utf-8"))
+        return got if isinstance(got, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def ui_language() -> str:
+    """The pet's interface language: LUNAMOTH_UI_LANG, else the system's (LANG)."""
+    lang = (os.environ.get("LUNAMOTH_UI_LANG") or os.environ.get("LANG") or "zh").lower()
+    return "zh" if lang.startswith("zh") or lang in ("", "c", "posix") else "en"
+
+
 def create(settings: Settings | None = None) -> tuple[Starlette, Character]:
     """The desktop pet (/v1/pet) and the Open-LLM-VTuber web frontend (/client-ws), both fed the same lines."""
     settings = settings or Settings.from_env()
     persona = load_persona(settings.card)
-    model = load_model_info(settings.olv_dir, settings.live2d_model)
-    greeting = persona.card.first_mes if persona.card else ""
-    user = os.environ.get("LUNAMOTH_USER", "").strip() or "你"
+    model = resolve_model(settings)
+    lang = ui_language()
+    greeting = spoken_greeting(persona.card.first_mes if persona.card else "")
+    user = (
+        os.environ.get("LUNAMOTH_USER", "").strip()
+        or (persona.card.user_name if persona.card else "")
+        or ("你" if lang == "zh" else "you")
+    )
     greeting = greeting.replace("{{char}}", persona.name).replace("{{user}}", user).strip()
-    pet = PetStage(model, name=persona.name, emotion_map=persona.emotion_map, greeting=greeting)
+    pet = PetStage(model, name=persona.name, emotion_map=persona.emotion_map, greeting=greeting, lang=lang)
     web = OLVStage(model, name=persona.name, emotion_map=persona.emotion_map)
     stage = CompositeStage(pet, web)
     character = Character(persona, make_tts(settings, persona.voice), stage, acks=settings.acks)
@@ -190,8 +242,10 @@ def create(settings: Settings | None = None) -> tuple[Starlette, Character]:
         await stage.subtitle(text, "user")
 
     async def greet() -> None:
-        if greeting:
-            await character.say(greeting)
+        # One bubble per paragraph: a long first_mes stays readable on a small pet.
+        for part in (p.strip() for p in greeting.split("\n\n")):
+            if part:
+                await character.say(part)
 
     pet.on_user_text = web.on_user_text = typed
     pet.on_first_client = greet

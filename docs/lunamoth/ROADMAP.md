@@ -19,11 +19,17 @@
 - [x] 右键菜单；设置窗口（通用、角色、模型、语音）；Key 存在钥匙串
 - [x] 桌宠负责启动和停止服务；附加 Prompt（`LUNAMOTH_PROMPT`）
 
+## V1（2026-12-18）✅
+
+- [x] 默认角色换成 OpenChara 的 Quinn / 小Q（V2 卡），默认卡按系统语言选
+- [x] 卡片只读人设、开场白和常驻世界书；不读备选开场白，也不按关键词触发世界书
+- [x] 中英文界面，切换语言不更换角色卡
+- [x] Live2D：官方免费样例模型目录，默认下载 Hiyori，其他点一下下载，支持导入和移除；不再依赖 Open-LLM-VTuber
+
 ## 阶段 1：接上模型（等 OpenRouter key）
 
 - [ ] 规划模型（planner）走 OpenRouter（Freefall 已经支持 `openrouter:`），用真实角色卡试人设和说话风格
 - [ ] TTS：OpenRouter 的音频输出模型，或任意兼容 openai 接口的服务，中文优先；先用 `openai-compat` 跑通
-- [ ] 从 OpenCharaAgent 拿正式的 LunaMoth 月蛾卡片（PNG）
 - [ ] **防回声自激**：外放时她的声音可能被 Freefall 的麦克风听到，触发“用户在说话”。她说话期间给 `live.activity` 加门控，或者建议戴耳机（Gemini 4 Neon 评审时提出）
 
 ## 阶段 2：桌宠变成入口

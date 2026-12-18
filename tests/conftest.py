@@ -89,12 +89,14 @@ def _no_real_speech_models(tmp_path_factory: pytest.TempPathFactory, monkeypatch
 
 
 @pytest.fixture(autouse=True)
-def _no_lunamoth_from_the_environment(monkeypatch: pytest.MonkeyPatch):
+def _no_lunamoth_from_the_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory):
     """LunaMoth: a card or tap set in the developer's shell must not change upstream tests."""
     monkeypatch.delenv("LUNAMOTH_CARD", raising=False)
     monkeypatch.delenv("FREEFALL_CHARACTER_TAP", raising=False)
     monkeypatch.delenv("LUNAMOTH_USER", raising=False)
     monkeypatch.delenv("LUNAMOTH_PROMPT", raising=False)
+    monkeypatch.delenv("LUNAMOTH_UI_LANG", raising=False)
+    monkeypatch.setenv("LUNAMOTH_HOME", str(tmp_path_factory.mktemp("lunamoth-home")))
 
 
 @pytest.fixture(autouse=True)

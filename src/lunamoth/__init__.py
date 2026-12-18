@@ -9,4 +9,4 @@ today the Open-LLM-VTuber Live2D web frontend.
 See docs/lunamoth/ARCHITECTURE.md.
 """
 
-__version__ = "0.0.1"
+__version__ = "1.0.0"

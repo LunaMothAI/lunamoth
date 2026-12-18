@@ -56,6 +56,15 @@ html, body {
   border-bottom: 1px solid var(--bubble-edge);
   transform: translateX(-50%) rotate(45deg);
 }
+/* At most about a third of the window: long lines scroll as she speaks. */
+#bubble-text {
+  display: block;
+  max-height: 21vh;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 6px, #000 calc(100% - 10px), transparent 100%);
+}
+#bubble-text::-webkit-scrollbar { display: none; }
 .bubble.hidden { opacity: 0; transform: translateX(-50%) translateY(6px); pointer-events: none; }
 .bubble.user { background: #ece8ff; }
 .bubble.user::after { background: #ece8ff; }

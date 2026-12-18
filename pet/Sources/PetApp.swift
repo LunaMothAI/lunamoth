@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 {
     let store = SettingsStore()
     lazy var services = Services(store: store)
+    lazy var models = ModelStore(store: store)
     var panel: PetPanel!
     var web: PetWebView!
     var status: NSStatusItem!
@@ -76,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         installDebugHook()
         quitOnSIGTERM()
 
+        services.models = models
         services.onCharacterUp = { [weak self] in self?.load() }
         services.$character.combineLatest(services.$brain, services.$speaking)
             .receive(on: RunLoop.main)
@@ -209,8 +211,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let main = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
-        appMenu.addItem(withTitle: "退出 LunaMoth", action: #selector(quit), keyEquivalent: "q").target = self
+        appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        appMenu.addItem(withTitle: "Quit LunaMoth", action: #selector(quit), keyEquivalent: "q").target = self
         appItem.submenu = appMenu
         main.addItem(appItem)
 
@@ -246,7 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func refreshStatusIcon() {
         let up = services.character.isUp
         status.button?.image = MothIcon.image(alpha: up ? 1 : 0.4)
-        status.button?.toolTip = "LunaMoth · " + (up ? (services.speaking ? "正在说话" : "运行中") : "已停止")
+        status.button?.toolTip = "LunaMoth · " + (up ? (services.speaking ? T("正在说话", "Speaking") : T("运行中", "Running")) : T("已停止", "Stopped"))
     }
 
     /// The menu bar menu is rebuilt every time it opens, so it always shows the current state.
@@ -259,26 +261,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         menu.addItem(.separator())
         addPowerItems(to: menu)
         menu.addItem(.separator())
-        let show = item(panel.isVisible ? "隐藏桌宠" : "显示桌宠", panel.isVisible ? "eye.slash" : "eye", #selector(togglePet))
+        let show = item(panel.isVisible ? T("隐藏桌宠", "Hide Pet") : T("显示桌宠", "Show Pet"),
+                        panel.isVisible ? "eye.slash" : "eye", #selector(togglePet))
         menu.addItem(show)
-        menu.addItem(item("跟她说话…", "bubble.left", #selector(openTextBox)))
+        menu.addItem(item(talkTitle, "bubble.left", #selector(openTextBox)))
         menu.addItem(.separator())
-        menu.addItem(item("打开日志", "doc.text", #selector(openLogs)))
-        menu.addItem(item("设置…", "gearshape", #selector(openSettings), key: ","))
+        menu.addItem(item(T("打开日志", "Open Logs"), "doc.text", #selector(openLogs)))
+        menu.addItem(item(T("设置…", "Settings…"), "gearshape", #selector(openSettings), key: ","))
         menu.addItem(.separator())
-        menu.addItem(item("退出 LunaMoth", "power", #selector(quit), key: "q"))
+        menu.addItem(item(T("退出 LunaMoth", "Quit LunaMoth"), "power", #selector(quit), key: "q"))
     }
 
     /// Her own menu, on a right click: the things you do to her first, the app last.
     func petMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(item("跟她说话…", "bubble.left", #selector(openTextBox)))
-        let hush = item("让她安静", "speaker.slash", #selector(hush))
+        menu.addItem(item(talkTitle, "bubble.left", #selector(openTextBox)))
+        let hush = item(T("让她安静", "Hush"), "speaker.slash", #selector(hush))
         hush.isEnabled = services.speaking
         menu.addItem(hush)
         menu.addItem(.separator())
 
-        let sizeItem = NSMenuItem(title: "大小", action: nil, keyEquivalent: "")
+        let sizeItem = NSMenuItem(title: T("大小", "Size"), action: nil, keyEquivalent: "")
         sizeItem.image = NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right", accessibilityDescription: nil)
         let sizes = NSMenu()
         for scale in PetSettings.scales {
@@ -290,44 +293,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         sizeItem.submenu = sizes
         menu.addItem(sizeItem)
-        let pin = item("保持在最前", "pin", #selector(togglePin))
+        let pin = item(T("保持在最前", "Keep on Top"), "pin", #selector(togglePin))
         pin.state = store.s.pinned ? .on : .off
         menu.addItem(pin)
-        menu.addItem(item("回到右下角", "arrow.down.right.square", #selector(home)))
+        menu.addItem(item(T("回到右下角", "Back to Corner"), "arrow.down.right.square", #selector(home)))
+        menu.addItem(item(T("更换形象…", "Change Appearance…"), "figure.stand", #selector(openAppearance)))
         menu.addItem(.separator())
         addPowerItems(to: menu)
-        menu.addItem(item("设置…", "gearshape", #selector(openSettings)))
+        menu.addItem(item(T("设置…", "Settings…"), "gearshape", #selector(openSettings)))
         menu.addItem(.separator())
-        menu.addItem(item("隐藏桌宠", "eye.slash", #selector(togglePet)))
+        menu.addItem(item(T("隐藏桌宠", "Hide Pet"), "eye.slash", #selector(togglePet)))
         menu.autoenablesItems = false
         return menu
     }
 
+    /// "Talk to 小Q…": her name when we know it.
+    var talkTitle: String {
+        let n = services.name
+        if n.isEmpty { return T("跟她说话…", "Talk to Her…") }
+        // Chinese puts a space around a Latin name: 跟 Quinn 说话 / 跟小Q说话
+        let latin = n.unicodeScalars.first.map { $0.isASCII } ?? false
+        return T(latin ? "跟 \(n) 说话…" : "跟\(n)说话…", "Talk to \(n)…")
+    }
+
     var characterLine: String {
         switch services.character {
-        case .running, .external: return services.speaking ? "正在说话" : "在桌面上"
-        default: return "角色：" + services.character.label
+        case .running, .external: return services.speaking ? T("正在说话", "Speaking") : T("在桌面上", "On your desktop")
+        default: return T("角色：", "Character: ") + services.character.label
         }
     }
 
     var brainLine: String {
         switch services.brain {
-        case .running, .external: return "大脑：" + (store.s.plannerModel.split(separator: "/").last.map(String.init) ?? "运行中")
-        default: return "大脑：" + services.brain.label
+        case .running, .external:
+            return T("大脑：", "Brain: ") + (store.s.plannerModel.split(separator: "/").last.map(String.init) ?? T("运行中", "running"))
+        default: return T("大脑：", "Brain: ") + services.brain.label
         }
     }
 
     func addPowerItems(to menu: NSMenu) {
         if services.anyUp {
             if services.needsRestart {
-                menu.addItem(item("重启以应用更改", "arrow.clockwise", #selector(restartServices)))
+                menu.addItem(item(T("重启以应用更改", "Restart to Apply Changes"), "arrow.clockwise", #selector(restartServices)))
             }
-            let stop = item("停止 LunaMoth", "stop.circle", #selector(stopServices))
+            let stop = item(T("停止 LunaMoth", "Stop LunaMoth"), "stop.circle", #selector(stopServices))
             stop.isEnabled = services.ours
-            if !services.ours { stop.toolTip = "服务是在别处启动的" }
+            if !services.ours { stop.toolTip = T("服务是在别处启动的", "The services were started elsewhere") }
             menu.addItem(stop)
         } else {
-            menu.addItem(item("启动 LunaMoth", "play.circle", #selector(startServices)))
+            menu.addItem(item(T("启动 LunaMoth", "Start LunaMoth"), "play.circle", #selector(startServices)))
         }
     }
 
@@ -376,8 +390,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc func openSettings() {
-        if settings == nil { settings = SettingsWindowController(store: store, services: services) }
+        if settings == nil { settings = SettingsWindowController(store: store, services: services, models: models) }
+        models.refresh()
         settings?.show()
+    }
+
+    @objc func openAppearance() {
+        openSettings()
+        settings?.show(tab: 2)
     }
 
     @objc func quit() { NSApp.terminate(nil) }

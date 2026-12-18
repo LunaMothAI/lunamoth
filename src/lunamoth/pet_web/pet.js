@@ -84,6 +84,21 @@
     send({ type: "played", id: s.id });
   }
 
+  // A long line scrolls inside the bubble as she speaks it, instead of covering her.
+  function followAlong(s, seconds) {
+    bubbleText.scrollTop = 0;
+    const step = () => {
+      if (state.speaking !== s) return;
+      const over = bubbleText.scrollHeight - bubbleText.clientHeight;
+      if (over > 0) {
+        const t = Math.min(1, (performance.now() - s.started) / 1000 / seconds);
+        bubbleText.scrollTop = over * Math.max(0, (t - 0.15) / 0.8);
+      }
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
   async function speak(msg) {
     stopSpeaking();
     state.lines.push(msg.text);
@@ -91,6 +106,7 @@
     if (msg.expression !== null && msg.expression !== undefined) setExpression(msg.expression);
     const s = { id: msg.id, source: null, timer: null, gain: 12, started: performance.now() };
     state.speaking = s;
+    followAlong(s, Math.max(0.8, msg.seconds || 1.5));
     const finish = () => {
       if (state.speaking !== s) return;
       state.speaking = null;
@@ -157,8 +173,8 @@
     if (!m || !app) return;
     const w = document.documentElement.clientWidth, h = document.documentElement.clientHeight;
     const base = m._lmBase || (m._lmBase = { w: m.width / m.scale.x, h: m.height / m.scale.y });
-    // Leave the top ~22% for the bubble.
-    const scale = Math.min((w * 0.98) / base.w, (h * 0.8) / base.h);
+    // Leave the top ~26% for the bubble.
+    const scale = Math.min((w * 0.98) / base.w, (h * 0.74) / base.h);
     m.scale.set(scale);
     m.anchor.set(0.5, 1);
     m.position.set(w / 2, h);
@@ -235,6 +251,8 @@
 
   async function onHello(msg) {
     document.title = msg.name || "LunaMoth";
+    document.documentElement.lang = msg.lang === "en" ? "en" : "zh-CN";
+    askInput.placeholder = msg.lang === "en" ? `Say something to ${msg.name || "her"}…` : "跟她说点什么…";
     if (started) { report(); return; }
     started = true;
     try {

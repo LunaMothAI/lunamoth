@@ -1,4 +1,10 @@
-"""SillyTavern character cards: V1 and V2/V3 JSON, and PNG cards.
+"""Character cards: the Character Card V2 format (and V1, V3, PNG cards, and
+OpenChara's spec-less export, all read the same way).
+
+What LunaMoth reads is deliberately small: the persona fields, first_mes, the
+always-on (`constant`) world book entries up to WORLD_LIMIT characters, and
+`extensions.chara.user_name`. It does not read alternate_greetings or
+keyword-triggered world book entries: no SillyTavern-style prompt assembly.
 
 A PNG card keeps its JSON base64-encoded in a text chunk: `ccv3` (V3) or
 `chara` (V1/V2). Both are read; V3 wins when a file has both.
@@ -24,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+WORLD_LIMIT = 1500  # characters of always-on world book text, at most
 
 
 class CardError(ValueError):
@@ -43,7 +50,14 @@ class Card:
     creator_notes: str = ""
     tags: list[str] = field(default_factory=list)
     extensions: dict[str, Any] = field(default_factory=dict)
+    world: list[str] = field(default_factory=list)
     spec: str = "v1"
+
+    @property
+    def user_name(self) -> str:
+        """What the card calls the user (OpenChara: extensions.chara.user_name), or ""."""
+        chara = self.extensions.get("chara")
+        return str(chara.get("user_name") or "").strip() if isinstance(chara, dict) else ""
 
     @property
     def lunamoth(self) -> dict[str, Any]:
@@ -61,6 +75,27 @@ def _str(d: dict, key: str) -> str:
     return v if isinstance(v, str) else ""
 
 
+def constant_world(book: Any, limit: int = WORLD_LIMIT) -> list[str]:
+    """The enabled, always-on world book entries, in insertion order, within `limit` characters."""
+    entries = book.get("entries") if isinstance(book, dict) else None
+    if not isinstance(entries, list):
+        return []
+    keep = [
+        e
+        for e in entries
+        if isinstance(e, dict) and e.get("constant") and e.get("enabled", True) and _str(e, "content").strip()
+    ]
+    keep.sort(key=lambda e: e.get("insertion_order", 0) if isinstance(e.get("insertion_order"), int) else 0)
+    out, used = [], 0
+    for e in keep:
+        text = _str(e, "content").strip()
+        if used + len(text) > limit:
+            break
+        out.append(text)
+        used += len(text)
+    return out
+
+
 def parse_card(obj: Any) -> Card:
     if not isinstance(obj, dict):
         raise CardError("a card is a JSON object")
@@ -70,6 +105,10 @@ def parse_card(obj: Any) -> Card:
         if not isinstance(data, dict):
             raise CardError(f"{spec} card without a data object")
         version = "v3" if spec == "chara_card_v3" else "v2"
+    elif isinstance(obj.get("data"), dict) and not _str(obj, "description"):
+        # No spec but a data object: OpenChara's own cards ({"version": "1.0", "name", "data"})
+        # and other spec-less V2 exports keep the fields under data.
+        data, version = obj["data"], "openchara" if "version" in obj else "v2"
     else:
         data, version = obj, "v1"
     name = _str(data, "name").strip()
@@ -89,6 +128,7 @@ def parse_card(obj: Any) -> Card:
         creator_notes=_str(data, "creator_notes"),
         tags=[str(t) for t in tags],
         extensions=ext,
+        world=constant_world(data.get("character_book")),
         spec=version,
     )
 
