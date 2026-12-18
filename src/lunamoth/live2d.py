@@ -58,16 +58,8 @@ class Sample:
 
 
 CATALOG: tuple[Sample, ...] = (
-    Sample(
-        "hiyori",
-        "Hiyori",
-        "Hiyori Momose",
-        "桃濑日和",
-        "The free model Neuro-sama started with",
-        "Neuro-sama 早期用的免费模型",
-        4.9,
-    ),
-    Sample("mao", "Mao", "Mao", "真绪", "Witch with a paintbrush", "拿画笔的小魔女", 4.3, _MAO),
+    Sample("hiyori", "Hiyori", "Hiyori Momose", "桃濑日和", "Live2D sample", "Live2D 样例", 4.9),
+    Sample("mao", "Mao", "Mao", "真绪", "Live2D sample", "Live2D 样例", 4.3, _MAO),
 )
 BY_ID = {s.id: s for s in CATALOG}
 

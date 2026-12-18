@@ -1,6 +1,6 @@
 // Starts and stops the two Python services from the checkout's .venv:
-//   lunamoth serve  (the character: voice, bubble, this pet's page)
-//   freefall serve  (the brain; only with an OpenRouter key)
+//   lunamoth serve  (LunaMoth service: speech synthesis, the pet's page and Live2D)
+//   freefall serve  (Freefall Agent: plans and acts; needs its model's API key)
 // and watches whether they are up. A service someone else started (make pet,
 // a terminal) is shown as running and left alone.
 
@@ -20,7 +20,7 @@ enum ServiceState: Equatable {
         case .running: return T("运行中", "Running")
         case .external: return T("运行中（在别处启动）", "Running (started elsewhere)")
         case .downloading(let what): return T("正在下载 \(what)…", "Downloading \(what)…")
-        case .needsKey: return T("需要 OpenRouter API Key", "Needs an OpenRouter API key")
+        case .needsKey: return T("缺少 API 密钥", "API key missing")
         case .failed(let why): return T("没能启动：\(why)", "Could not start: \(why)")
         }
     }
@@ -53,10 +53,7 @@ final class Services: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.poll() }
         poll()
         // Live settings: applied a moment after the last keystroke, no restart.
-        Publishers.Merge4(
-            store.$s.map { _ in () }, store.$ttsKey.map { _ in () }, store.$openRouterKey.map { _ in () },
-            store.$openAIKey.map { _ in () }
-        )
+        Publishers.Merge3(store.$s.map { _ in () }, store.$ttsKey.map { _ in () }, store.$keys.map { _ in () })
         .debounce(for: .milliseconds(400), scheduler: RunLoop.main)
         .sink { [weak self] in self?.applyLive() }
         .store(in: &watch)
@@ -95,10 +92,10 @@ final class Services: ObservableObject {
         }
         // A key typed in while only the character runs: start the brain now.
         let hadKey = lastHadKey
-        lastHadKey = !store.openRouterKey.isEmpty
+        lastHadKey = !store.plannerKeyMissing
         if !hadKey, lastHadKey, character.isUp, !brain.isUp, brain != .starting, ours { start() }
     }
-    private lazy var lastHadKey = !store.openRouterKey.isEmpty
+    private lazy var lastHadKey = !store.plannerKeyMissing
 
     var anyUp: Bool {
         if case .downloading = character { return true }
@@ -112,10 +109,10 @@ final class Services: ObservableObject {
     /// Only what needs a restart: the ports, the brain's model, safety check, speech input and key.
     private func fingerprint() -> String {
         let s = store.s
-        let brainKey = (brain == .needsKey ? "" : "\(store.openRouterKey.hashValue)")
-            + (store.sttUsesOpenAI ? "|\(store.openAIKey.hashValue)" : "")
+        let brainKey = brain == .needsKey ? "" : Provider.all.map { "\(store.key($0.id).hashValue)" }.joined(separator: ",")
         return [
-            "\(s.port)", "\(s.brainPort)", s.olvDir, s.plannerModel, s.decider, s.stt, s.sttLanguage,
+            "\(s.port)", "\(s.brainPort)", s.olvDir, store.plannerSpec, s.compatBaseURL, s.decider, s.liveProvider,
+            s.stt, s.sttLanguage, s.whisperServerURL,
             s.env.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","), brainKey,
         ].joined(separator: "|")
     }
@@ -144,6 +141,7 @@ final class Services: ObservableObject {
         var common = s.env
         common["PYTHONUNBUFFERED"] = "1"
         common["LUNAMOTH_HOME"] = store.dir.path
+        common["FREEFALL_MODELS_DIR"] = store.toolEnv["FREEFALL_MODELS_DIR"]
         common["LUNAMOTH_UI_LANG"] = s.lang.rawValue
         if !s.userName.trimmingCharacters(in: .whitespaces).isEmpty { common["LUNAMOTH_USER"] = s.userName }
         if !store.cardFile.isEmpty { common["LUNAMOTH_CARD"] = store.cardFile }
@@ -169,15 +167,18 @@ final class Services: ObservableObject {
         }
 
         if !brain.isUp {
-            if store.openRouterKey.isEmpty {
+            if store.plannerKeyMissing {
                 brain = .needsKey
             } else if let exe = store.bin("freefall") {
                 var env = common
-                env["OPENROUTER_API_KEY"] = store.openRouterKey
-                if store.sttUsesOpenAI, !store.openAIKey.isEmpty { env["OPENAI_API_KEY"] = store.openAIKey }
+                // Every saved key: Freefall uses a key only for the services the settings name.
+                for p in Provider.all where !store.key(p.id).isEmpty { env[p.env] = store.key(p.id) }
                 env["FREEFALL_CHARACTER_TAP"] = "ws://127.0.0.1:\(s.port)/v1/tap"
+                env["FREEFALL_LIVE_PROVIDER"] = s.liveProvider
+                if s.plannerProvider == "openai-compatible" { env["FREEFALL_OPENAI_COMPATIBLE_BASE_URL"] = s.compatBaseURL }
+                if s.stt.hasPrefix("whisper-local") { env["FREEFALL_WHISPER_LOCAL_BASE_URL"] = s.whisperServerURL }
                 let args = [
-                    "serve", "--port", String(s.brainPort), "--provider", "openrouter:\(s.plannerModel)",
+                    "serve", "--port", String(s.brainPort), "--provider", store.plannerSpec,
                     "--decider", s.decider, "--stt", s.stt, "--stt-language", s.sttLanguage,
                 ]
                 launch("freefall", exe, args, env) { self.brain = $0 }
@@ -314,7 +315,7 @@ final class Services: ObservableObject {
                 self.brain = self.mine("freefall") ? .running : .external
             } else if self.brain.isUp || self.brain == .stopped || self.brain == .needsKey {
                 if self.mine("freefall") { self.brain = .starting }
-                else { self.brain = self.store.openRouterKey.isEmpty ? .needsKey : .stopped }
+                else { self.brain = self.store.plannerKeyMissing ? .needsKey : .stopped }
             }
         }
     }

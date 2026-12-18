@@ -1,5 +1,5 @@
 // A small self-check hook for development: another process posts
-//   ai.lunamoth.pet.debug  {action: "settings" | "pet" | "menus" | "start" | "stop" | "state", tab: "0".."3"}
+//   ai.lunamoth.pet.debug  {action: "settings" | "pet" | "menus" | "start" | "stop" | "state", tab: "0".."5"}
 // as a distributed notification, and the app writes what it shows into
 // <repo>/.lunamoth/debug/ (PNG snapshots of its own windows, menu structure as
 // text). It draws only its own windows, so it needs no screen-recording
@@ -8,6 +8,7 @@
 //   swift -e 'import Foundation; DistributedNotificationCenter.default().postNotificationName(.init("ai.lunamoth.pet.debug"), object: nil, userInfo: ["action": "settings", "tab": "1"], deliverImmediately: true)'
 
 import AppKit
+import SwiftUI
 import WebKit
 
 extension AppDelegate {
@@ -31,6 +32,20 @@ extension AppDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                     guard let window = self.settings?.window else { return }
                     Self.snapshot(window, to: out.appendingPathComponent("settings-\(tab).png"))
+                }
+            case "import-card":
+                let lib = CardLibrary(store: self.store)
+                lib.importCard(from: URL(fileURLWithPath: info["path"] ?? ""))
+                try? "card=\(self.store.s.cardPath)\nerror=\(lib.error)\nentries=\(lib.entries.map(\.name))\n"
+                    .write(to: out.appendingPathComponent("card.txt"), atomically: true, encoding: .utf8)
+            case "card-editor":
+                let lib = CardLibrary(store: self.store)
+                let host = NSHostingController(rootView: CardEditor(entry: lib.current).environmentObject(lib))
+                let w = NSWindow(contentViewController: host)
+                w.makeKeyAndOrderFront(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    Self.snapshot(w, to: out.appendingPathComponent("card-editor.png"))
+                    w.close()
                 }
             case "pet":
                 self.web.takeSnapshot(with: nil) { image, _ in

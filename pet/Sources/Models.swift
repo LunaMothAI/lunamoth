@@ -93,36 +93,121 @@ final class ModelStore: ObservableObject {
             done([], false)
             return
         }
-        let p = Process()
-        p.executableURL = exe
-        p.arguments = ["live2d"] + args + ["--json", "--home", store.dir.path]
-        p.environment = ProcessInfo.processInfo.environment.merging(store.s.env) { _, new in new }
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
-        var buffer = Data()
-        var lines: [String] = []
-        out.fileHandleForReading.readabilityHandler = { h in
-            let chunk = h.availableData
-            guard !chunk.isEmpty else { return }
-            buffer.append(chunk)
-            while let nl = buffer.firstIndex(of: 0x0A) {
-                let text = String(decoding: buffer[..<nl], as: UTF8.self)
-                buffer.removeSubrange(...nl)
-                DispatchQueue.main.async {
-                    lines.append(text)
-                    if let obj = Self.json(text) { line?(obj) }
-                }
-            }
-        }
-        p.terminationHandler = { proc in
-            out.fileHandleForReading.readabilityHandler = nil
-            let rest = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        runTool(exe, ["live2d"] + args + ["--json", "--home", store.dir.path], env: store.toolEnv,
+                line: { text in if let obj = Self.json(text) { line?(obj) } }) { lines, status in done(lines, status == 0) }
+    }
+}
+
+// MARK: running the command-line tools
+
+/// Runs one of the checkout's tools with the settings' extra environment; calls back on the main queue
+/// with each output line as it comes, then all lines and the exit status.
+func runTool(_ exe: URL, _ args: [String], env extra: [String: String],
+             line: ((String) -> Void)? = nil, done: @escaping ([String], Int32) -> Void) {
+    let p = Process()
+    p.executableURL = exe
+    p.arguments = args
+    p.environment = ProcessInfo.processInfo.environment.merging(extra) { _, new in new }
+    let out = Pipe()
+    p.standardOutput = out
+    p.standardError = FileHandle.nullDevice
+    var buffer = Data()
+    var lines: [String] = []
+    out.fileHandleForReading.readabilityHandler = { h in
+        let chunk = h.availableData
+        guard !chunk.isEmpty else { return }
+        buffer.append(chunk)
+        while let nl = buffer.firstIndex(of: 0x0A) {
+            let text = String(decoding: buffer[..<nl], as: UTF8.self)
+            buffer.removeSubrange(...nl)
             DispatchQueue.main.async {
-                lines += (String(decoding: buffer, as: UTF8.self) + rest).split(separator: "\n").map(String.init)
-                done(lines, proc.terminationStatus == 0)
+                lines.append(text)
+                line?(text)
             }
         }
-        do { try p.run() } catch { done([], false) }
+    }
+    p.terminationHandler = { proc in
+        out.fileHandleForReading.readabilityHandler = nil
+        let rest = String(decoding: buffer + out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        DispatchQueue.main.async {
+            lines += rest.split(separator: "\n").map(String.init)
+            done(lines, proc.terminationStatus)
+        }
+    }
+    do { try p.run() } catch { DispatchQueue.main.async { done([], -1) } }
+}
+
+/// OpenRouter's public model list, filtered to models that take images and call tools
+/// (`freefall models`; no key is sent).
+final class ModelCatalog: ObservableObject {
+    struct Entry: Identifiable, Hashable { let id: String; let name: String; let tested: Bool }
+    @Published var entries: [Entry] = []
+    @Published var loading = false
+    @Published var error = ""
+    @Published var fetched = ""
+    let store: SettingsStore
+    init(store: SettingsStore) { self.store = store }
+
+    func load(refresh: Bool = false) {
+        guard !loading, let exe = store.bin("freefall") else { return }
+        loading = true
+        error = ""
+        var args = ["models", "--provider", "openrouter", "--vision", "--tools", "--json"]
+        if refresh { args.append("--refresh") }
+        runTool(exe, args, env: store.toolEnv) { [weak self] lines, status in
+            guard let self else { return }
+            self.loading = false
+            let text = lines.joined(separator: "\n")
+            guard status == 0, let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+                  let models = obj["models"] as? [[String: Any]]
+            else {
+                self.error = T("无法获取模型列表", "Could not load the model list")
+                return
+            }
+            self.fetched = obj["fetched_at"] as? String ?? ""
+            self.entries = models.compactMap { m in
+                guard let id = m["id"] as? String else { return nil }
+                return Entry(id: id, name: m["name"] as? String ?? id, tested: m["tested"] as? Bool ?? false)
+            }
+        }
+    }
+}
+
+/// Freefall's on-device speech models (`freefall speech-model status|install`).
+final class SpeechModels: ObservableObject {
+    @Published var status: [String: String] = [:]  // spec -> ready | missing
+    @Published var note = ""  // unavailable | needs-runtime | ""
+    @Published var installing: String?
+    @Published var progress = 0.0
+    @Published var error = ""
+    let store: SettingsStore
+    init(store: SettingsStore) { self.store = store }
+
+    func refresh() {
+        guard let exe = store.bin("freefall") else { return }
+        runTool(exe, ["speech-model", "status"], env: store.toolEnv) { [weak self] lines, _ in
+            guard let self else { return }
+            var got: [String: String] = [:]
+            self.note = ""
+            for l in lines {
+                let parts = l.split(separator: " ").map(String.init)
+                if parts.count == 2 { got[parts[0]] = parts[1] } else if parts.count == 1 { self.note = parts[0] }
+            }
+            self.status = got
+        }
+    }
+
+    func install(_ spec: String) {
+        guard installing == nil, let exe = store.bin("freefall") else { return }
+        installing = spec
+        progress = 0
+        error = ""
+        runTool(exe, ["speech-model", "install", spec], env: store.toolEnv, line: { [weak self] l in
+            if l.hasPrefix("progress "), let v = Double(l.dropFirst(9)) { self?.progress = v }
+            if l.hasPrefix("error ") { self?.error = String(l.dropFirst(6)) }
+        }) { [weak self] _, _ in
+            self?.installing = nil
+            self?.refresh()
+        }
     }
 }
