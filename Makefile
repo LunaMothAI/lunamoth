@@ -317,9 +317,9 @@ LUNAMOTH_TESTS := tests/test_character_tap.py tests/test_lunamoth_core.py tests/
 lunamoth:
 	.venv/bin/lunamoth serve --olv-dir $(OLV)
 
-# The desktop pet: build it if needed, start the server, open the pet.
+# The desktop pet: build it if needed and open it (it starts the services itself).
 pet:
-	LUNAMOTH_OLV_DIR=$(OLV) scripts/lunamoth_up.sh
+	scripts/lunamoth_up.sh
 
 pet-app:
 	pet/build.sh

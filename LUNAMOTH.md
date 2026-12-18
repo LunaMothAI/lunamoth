@@ -4,9 +4,9 @@
 
 LunaMoth 是 [Freefall](https://github.com/walidboulanouar/freefall)（OpenAI Skydive 的开源替代，MIT）的分支，在它上面加了三样东西：
 
-1. **桌宠**（`pet/`）：一个透明、置顶、没有 Dock 图标的小窗口，里面是 Live2D 角色和说话气泡。可以拖到任何地方，双击可以打字给她，菜单栏的 🦋 用来显示/隐藏、取消置顶、退出
+1. **桌宠**（`pet/`）：一个透明、置顶、没有 Dock 图标的小窗口，里面是 Live2D 角色和说话气泡。它同时是整个 LunaMoth 的入口：负责启动、停止后台服务，也有设置窗口
 2. **声音**：Freefall 的每句 `say` 都交给 TTS 念出来，嘴型跟着实际音量动；你开口或任务停止时立刻打断
-3. **最简 harness**：设置 `LUNAMOTH_CARD` 指向一张 SillyTavern 角色卡，卡片内容就放在 Freefall prompt 的最前面，后面原样接 Freefall 自己的 prompt（只把 “You are Freefall” 换成角色名）。没有别的指令
+3. **最简 harness**：给模型的 prompt 依次是：角色卡 → 你在设置里写的附加 Prompt（可留空）→ Freefall 自己的 prompt（只把 “You are Freefall” 换成角色名）。没有别的指令
 
 设计见 [docs/lunamoth/ARCHITECTURE.md](docs/lunamoth/ARCHITECTURE.md)，计划见 [docs/lunamoth/ROADMAP.md](docs/lunamoth/ROADMAP.md)。
 
@@ -21,7 +21,7 @@ uv venv --python 3.13 .venv && uv pip install -e ".[dev]" --python .venv/bin/pyt
 git clone --depth 1 --recurse-submodules --shallow-submodules \
   https://github.com/Open-LLM-VTuber/Open-LLM-VTuber.git ../upstream/Open-LLM-VTuber
 
-make pet                                   # 编译桌宠 → 启动 lunamoth → 打开桌宠
+make pet                                   # 编译并打开桌宠，它会自己启动角色服务
 .venv/bin/python scripts/lunamoth_demo.py  # 回放一段 Freefall 事件：她会说话、换表情、被打断
 LUNAMOTH_CARD=card.json .venv/bin/python scripts/lunamoth_brain_smoke.py "打开系统设置"
                                            # 真实的 Freefall brain + 脚本模型，dry-run
@@ -29,17 +29,32 @@ LUNAMOTH_CARD=card.json .venv/bin/python scripts/lunamoth_brain_smoke.py "打开
 
 编译桌宠只需要 Command Line Tools（`xcode-select --install`），不需要 Xcode。没有 Live2D 模型时，桌宠会换成一只内置的小飞蛾。
 
+## 桌宠怎么用
+
+- **菜单栏的飞蛾**（单色模板图标，和 OpenChara 同一只）：实心表示服务在运行，变淡表示已停止。菜单里能看到角色和大脑的状态，可以启动或停止 LunaMoth、显示或隐藏桌宠、打开日志、打开设置（⌘,）、退出
+- **桌宠本身**：拖动可以移动，双击可以打字给她；右键菜单里有：跟她说话、让她安静、大小（小 / 中 / 大）、保持在最前、回到右下角、启动或停止、设置、隐藏
+- **设置窗口**（四个标签页）
+  - 通用：服务状态，启动、停止、重启，打开 LunaMoth 时自动启动服务，登录时打开，Live2D 模型来源，端口
+  - 角色：选角色卡（会显示名字和开场白）、你的称呼、附加 Prompt、Live2D 模型名
+  - 模型：OpenRouter API Key（存在钥匙串里）、规划模型、安全检查、语音识别和语言
+  - 语音：TTS 引擎（占位音 / 静音 / macOS 朗读 / OpenAI 兼容接口）、接口地址、模型、音色、Key，以及试听按钮
+- 设置改了会自动保存；如果服务正在运行，设置窗口顶部会提示“重启服务”，点一下就生效
+- 退出桌宠时，它启动的服务也会一起停掉。桌宠崩溃后重新打开，会接管上次留下的服务
+- 设置保存在 `.lunamoth/settings.json`（不进 git），日志在 `.lunamoth/logs/`。设置文件里的 `env` 字段可以给两个服务额外加环境变量
+
 ## 接上真正的 Freefall
 
+1. 打开桌宠的设置 → 模型，填 OpenRouter API Key 和规划模型；在角色页选好卡片
+2. 点“重启服务”。现在大脑也会启动，监听 8765 端口，并且已经接到桌宠上
+3. 打开 Freefall 的 App（`app/build/Freefall.app`，或者从 Freefall 官网安装）。它发现大脑已经在跑，会直接连上去
+4. 在 Freefall 的设置里把 **Speak replies** 关掉，不然同一句话会说两遍
+
+想手动跑（不用桌宠启动）也可以：
+
 ```bash
-make pet
 FREEFALL_CHARACTER_TAP=ws://127.0.0.1:12393/v1/tap LUNAMOTH_CARD=~/cards/lunamoth.png \
   .venv/bin/freefall serve --provider openrouter:<规划模型>
-open app/build/Freefall.app     # Freefall 的 App 发现 brain 已经在跑，会直接连上去
 ```
-
-- `LUNAMOTH_CARD` 只需设置一次：lunamoth 用它决定名字和开场白（`first_mes`），brain 用它组 prompt。两边都要能读到它，所以 `make pet` 和 `freefall serve` 都从同一个 shell 启动
-- 在 Freefall 的设置里把 **Speak replies** 关掉，不然同一句话会说两遍
 
 ## 给其他 agent 用（MCP）
 
@@ -53,7 +68,8 @@ claude mcp add lunamoth -- lunamoth mcp      # 让桌宠说话、换表情
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `LUNAMOTH_CARD` | 不设置 | SillyTavern 卡（.json / .png）。不设置时 prompt 和上游完全一样 |
-| `LUNAMOTH_USER` | `the user` | 卡片里 `{{user}}` 替换成什么（中文卡建议填 `你`） |
+| `LUNAMOTH_USER` | `the user` | 卡片里 `{{user}}` 替换成什么（桌宠默认填 `你`） |
+| `LUNAMOTH_PROMPT` | 不设置 | 附加 Prompt，放在角色卡之后、Freefall 的 prompt 之前 |
 | `LUNAMOTH_TTS` | `fake` | `fake`（几乎无声的占位音，嘴会动）· `silent` · `macos-say` · `openai-compat` |
 | `LUNAMOTH_TTS_BASE_URL` / `_MODEL` / `_VOICE` / `_API_KEY` | | openai-compat 用 |
 | `LUNAMOTH_OLV_DIR` | | Open-LLM-VTuber 仓库所在目录（Live2D 模型、Cubism Core） |

@@ -1,0 +1,277 @@
+// Starts and stops the two Python services from the checkout's .venv:
+//   lunamoth serve  (the character: voice, bubble, this pet's page)
+//   freefall serve  (the brain; only with an OpenRouter key)
+// and watches whether they are up. A service someone else started (make pet,
+// a terminal) is shown as running and left alone.
+
+import Foundation
+
+enum ServiceState: Equatable {
+    case stopped, starting, running, external
+    case needsKey, failed(String)
+
+    var isUp: Bool { self == .running || self == .external }
+    var label: String {
+        switch self {
+        case .stopped: return "已停止"
+        case .starting: return "正在启动…"
+        case .running: return "运行中"
+        case .external: return "运行中（在别处启动）"
+        case .needsKey: return "需要 OpenRouter API Key"
+        case .failed(let why): return "没能启动：\(why)"
+        }
+    }
+}
+
+final class Services: ObservableObject {
+    @Published var character: ServiceState = .stopped
+    @Published var brain: ServiceState = .stopped
+    @Published var name = ""
+    @Published var speaking = false
+    /// The settings the running services were started with: a change shows "restart to apply".
+    @Published private(set) var launched: String?
+
+    let store: SettingsStore
+    var onCharacterUp: (() -> Void)?
+    private var procs: [String: Process] = [:]
+    /// Services this app started in an earlier run (found by their pid files).
+    private var adopted: [String: pid_t] = [:]
+    private var timer: Timer?
+    private var stopping = Set<String>()
+
+    init(store: SettingsStore) {
+        self.store = store
+        adoptLeftovers()
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.poll() }
+        poll()
+    }
+
+    var anyUp: Bool { character.isUp || brain.isUp || character == .starting || brain == .starting }
+    var ours: Bool { !procs.isEmpty || !adopted.isEmpty }
+    private func mine(_ key: String) -> Bool { procs[key] != nil || adopted[key] != nil }
+
+    var needsRestart: Bool { ours && launched != nil && launched != fingerprint() }
+
+    /// Only what the services are started with: moving or resizing the pet is not a change.
+    private func fingerprint() -> String {
+        var s = store.s
+        let base = PetSettings()
+        s.petX = nil; s.petY = nil
+        s.petScale = base.petScale; s.pinned = base.pinned; s.autoStart = base.autoStart
+        let enc = JSONEncoder()
+        enc.outputFormatting = .sortedKeys
+        let data = (try? enc.encode(s)) ?? Data()
+        return String(decoding: data, as: UTF8.self) + "|\(store.openRouterKey.hashValue)|\(store.ttsKey.hashValue)"
+    }
+
+    // MARK: start / stop
+
+    func start() {
+        let s = store.s
+        try? FileManager.default.createDirectory(at: store.logs, withIntermediateDirectories: true)
+        var common = s.env
+        common["PYTHONUNBUFFERED"] = "1"
+        common["LUNAMOTH_USER"] = s.userName
+        if !s.cardPath.isEmpty { common["LUNAMOTH_CARD"] = s.cardPath }
+
+        if !character.isUp {
+            if let exe = store.bin("lunamoth") {
+                var env = common
+                env["LUNAMOTH_TTS"] = s.ttsEngine
+                env["LUNAMOTH_LIVE2D_MODEL"] = s.live2dModel
+                if !s.ttsBaseURL.isEmpty { env["LUNAMOTH_TTS_BASE_URL"] = s.ttsBaseURL }
+                if !s.ttsModel.isEmpty { env["LUNAMOTH_TTS_MODEL"] = s.ttsModel }
+                if !s.ttsVoice.isEmpty { env["LUNAMOTH_TTS_VOICE"] = s.ttsVoice }
+                if !store.ttsKey.isEmpty { env["LUNAMOTH_TTS_API_KEY"] = store.ttsKey }
+                var args = ["serve", "--port", String(s.port)]
+                if !s.olvDir.isEmpty { args += ["--olv-dir", s.olvDir] }
+                launch("lunamoth", exe, args, env) { self.character = $0 }
+            } else {
+                character = .failed("找不到 .venv/bin/lunamoth")
+            }
+        }
+
+        if !brain.isUp {
+            if store.openRouterKey.isEmpty {
+                brain = .needsKey
+            } else if let exe = store.bin("freefall") {
+                var env = common
+                env["OPENROUTER_API_KEY"] = store.openRouterKey
+                env["FREEFALL_CHARACTER_TAP"] = "ws://127.0.0.1:\(s.port)/v1/tap"
+                if !s.extraPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    env["LUNAMOTH_PROMPT"] = s.extraPrompt
+                }
+                let args = [
+                    "serve", "--port", String(s.brainPort), "--provider", "openrouter:\(s.plannerModel)",
+                    "--decider", s.decider, "--stt", s.stt, "--stt-language", s.sttLanguage,
+                ]
+                launch("freefall", exe, args, env) { self.brain = $0 }
+            } else {
+                brain = .failed("找不到 .venv/bin/freefall")
+            }
+        }
+        launched = fingerprint()
+    }
+
+    func stop() {
+        for (key, p) in procs where p.isRunning {
+            stopping.insert(key)
+            p.terminate()
+        }
+        for (_, pid) in adopted { kill(pid, SIGTERM) }
+    }
+
+    func restart() {
+        let waiting = procs.values.filter(\.isRunning)
+        let pids = Array(adopted.values)
+        stop()
+        DispatchQueue.global().async {
+            for p in waiting { p.waitUntilExit() }
+            for pid in pids {
+                for _ in 0..<50 where kill(pid, 0) == 0 { usleep(100_000) }
+            }
+            DispatchQueue.main.async {
+                self.adopted = [:]
+                self.start()
+            }
+        }
+    }
+
+    // MARK: pid files: what we started survives a crash or a rebuild of this app
+
+    private var runDir: URL { store.dir.appendingPathComponent("run") }
+
+    private func adoptLeftovers() {
+        for key in ["lunamoth", "freefall"] {
+            let file = runDir.appendingPathComponent("\(key).pid")
+            guard let text = try? String(contentsOf: file, encoding: .utf8), let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  kill(pid, 0) == 0, Self.command(of: pid).contains("\(key) serve")
+            else {
+                try? FileManager.default.removeItem(at: file)
+                continue
+            }
+            adopted[key] = pid
+        }
+    }
+
+    private static func command(of pid: pid_t) -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/ps")
+        p.arguments = ["-o", "command=", "-p", String(pid)]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return "" }
+        p.waitUntilExit()
+        return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    }
+
+    private func writePid(_ key: String, _ pid: pid_t?) {
+        try? FileManager.default.createDirectory(at: runDir, withIntermediateDirectories: true)
+        let file = runDir.appendingPathComponent("\(key).pid")
+        if let pid { try? String(pid).write(to: file, atomically: true, encoding: .utf8) }
+        else { try? FileManager.default.removeItem(at: file) }
+    }
+
+    private func launch(_ key: String, _ exe: URL, _ args: [String], _ env: [String: String],
+                        set: @escaping (ServiceState) -> Void) {
+        let p = Process()
+        p.executableURL = exe
+        p.arguments = args
+        p.currentDirectoryURL = store.repo
+        p.environment = ProcessInfo.processInfo.environment.merging(env) { _, new in new }
+        let log = store.logs.appendingPathComponent("\(key).log")
+        FileManager.default.createFile(atPath: log.path, contents: nil)
+        if let h = try? FileHandle(forWritingTo: log) {
+            h.write(Data("\n--- \(Date()) \(exe.lastPathComponent) \(args.joined(separator: " "))\n".utf8))
+            p.standardOutput = h
+            p.standardError = h
+        }
+        p.terminationHandler = { [weak self] proc in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.procs[key] = nil
+                self.writePid(key, nil)
+                let asked = self.stopping.remove(key) != nil
+                set(asked || proc.terminationStatus == 0 ? .stopped : .failed("退出码 \(proc.terminationStatus)，详见日志"))
+                if self.procs.isEmpty { self.launched = nil }
+            }
+        }
+        do {
+            try p.run()
+            procs[key] = p
+            writePid(key, p.processIdentifier)
+            set(.starting)
+        } catch {
+            set(.failed(error.localizedDescription))
+        }
+    }
+
+    // MARK: watching
+
+    private func poll() {
+        let s = store.s
+        probe("http://127.0.0.1:\(s.port)/v1/status") { [weak self] json in
+            guard let self else { return }
+            let was = self.character
+            self.reap()
+            if let json {
+                self.character = self.mine("lunamoth") ? .running : .external
+                self.name = json["name"] as? String ?? ""
+                self.speaking = (json["speaking"] as? String) != nil
+                if !was.isUp { self.onCharacterUp?() }
+            } else {
+                self.speaking = false
+                if was.isUp { self.character = self.mine("lunamoth") ? .starting : .stopped }
+            }
+        }
+        probe("http://127.0.0.1:\(s.brainPort)/") { [weak self] json in
+            // The brain speaks WebSocket only; any HTTP answer at all means it is listening.
+            guard let self else { return }
+            if json != nil {
+                self.brain = self.mine("freefall") ? .running : .external
+            } else if self.brain.isUp || self.brain == .stopped || self.brain == .needsKey {
+                if self.mine("freefall") { self.brain = .starting }
+                else { self.brain = self.store.openRouterKey.isEmpty ? .needsKey : .stopped }
+            }
+        }
+    }
+
+    /// Forget adopted services that have exited.
+    private func reap() {
+        for (key, pid) in adopted where kill(pid, 0) != 0 {
+            adopted[key] = nil
+            writePid(key, nil)
+        }
+        if procs.isEmpty && adopted.isEmpty { launched = nil }
+    }
+
+    /// Calls back with the JSON body (or [:] for any non-JSON answer), or nil if nothing listens.
+    private func probe(_ url: String, done: @escaping ([String: Any]?) -> Void) {
+        var req = URLRequest(url: URL(string: url)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1.5)
+        req.httpMethod = "GET"
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.connectionProxyDictionary = [:]
+        URLSession(configuration: cfg).dataTask(with: req) { data, resp, _ in
+            let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            DispatchQueue.main.async { done(resp == nil ? nil : (json ?? [:])) }
+        }.resume()
+    }
+
+    // MARK: talking to the character
+
+    func post(_ path: String, _ body: [String: Any] = [:]) {
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:\(store.s.port)\(path)")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        URLSession(configuration: .ephemeral).dataTask(with: req).resume()
+    }
+
+    func quiet() { post("/v1/interrupt") }
+
+    func preview() {
+        let who = name.isEmpty ? "我" : "我是\(name)"
+        post("/v1/say", ["text": "[joy] 你好呀，\(who)。现在听得到吗？", "interrupt": true])
+    }
+}

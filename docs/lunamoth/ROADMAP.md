@@ -13,6 +13,12 @@
 - [x] 44 项测试，包括真实 brain（fake:demo）→ tap → 桌宠的端到端测试
 - [x] 在真实桌面上验证过：WebKit 桌宠加载了 Live2D，不用点击就能出声，嘴型峰值达到 1.0
 
+## 阶段 0.5：桌宠变成应用（2026-12-18）✅
+
+- [x] 菜单栏换成 OpenChara 的单色模板飞蛾，实心或变淡表示服务状态
+- [x] 右键菜单；设置窗口（通用、角色、模型、语音）；Key 存在钥匙串
+- [x] 桌宠负责启动和停止服务；附加 Prompt（`LUNAMOTH_PROMPT`）
+
 ## 阶段 1：接上模型（等 OpenRouter key）
 
 - [ ] 规划模型（planner）走 OpenRouter（Freefall 已经支持 `openrouter:`），用真实角色卡试人设和说话风格
@@ -34,7 +40,8 @@
 ## 已知限制
 
 - Live 模式下目前只有字幕，没有口型
-- Freefall.app 自己启动的 brain 读不到你 shell 里的 `LUNAMOTH_CARD`。需要先在终端里运行 `freefall serve`，App 会连上已经在跑的 brain
+- Freefall.app 自己启动的 brain 读不到桌宠的设置。要让桌宠先启动大脑（或者在终端里运行 `freefall serve`），App 会连上已经在跑的那个
+- 每次重新编译桌宠，签名都会变，第一次读钥匙串时 macOS 会问一次是否允许，点“始终允许”即可
 - Live2D 示例模型和 Cubism Core 遵循 Live2D 自己的许可，**不放进本仓库**
 
 ## 命名

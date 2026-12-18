@@ -17,6 +17,8 @@ Scenario: {scenario}
 Example dialogue: {mes_example}
 {post_history_instructions}
 
+{LUNAMOTH_PROMPT}          ← 设置里的附加 Prompt，可留空
+
 ---
 
 You are {name}, an agent that operates a macOS computer ...   ← Freefall 自己的 prompt，原样
@@ -30,7 +32,12 @@ You are {name}, an agent that operates a macOS computer ...   ← Freefall 自�
 
 ## 桌宠（`pet/` + `src/lunamoth/pet_web`）
 
-- **外壳**：`pet/LunaMothPet.swift`，一个 Swift 文件，用 Command Line Tools 编译（`pet/build.sh`）。窗口是透明、无边框、置顶的 NSPanel，所有桌面空间都显示，不抢焦点；没有 Dock 图标，只在菜单栏放一只 🦋。拖动可以移动窗口，双击可以打字。WebView 的数据只放在内存里，不往磁盘写
+- **外壳**：`pet/Sources/*.swift`，用 Command Line Tools 编译（`pet/build.sh`），不需要 Xcode
+  - `PetApp.swift`：窗口是透明、无边框、置顶的 NSPanel，所有桌面空间都显示，不抢焦点；拖动可以移动，双击可以打字，右键打开她的菜单。WebView 的数据只放在内存里
+  - `MothIcon.swift`：菜单栏图标，用 OpenChara 的 `trayTemplate.svg` 轮廓在代码里画成模板图，所以颜色跟着系统菜单栏走；服务停止时画成半透明
+  - `Services.swift`：从 `.venv` 启动或停止 `lunamoth serve` 和 `freefall serve`，每 2 秒探测一次状态。设置写进环境变量，Key 从钥匙串读出来，只通过环境变量交给子进程。pid 文件放在 `.lunamoth/run/`，桌宠崩溃后再打开能接管上次的服务；别处启动的服务只显示状态，不去停它
+  - `Settings.swift`、`SettingsWindow.swift`：设置存在 `.lunamoth/settings.json`，Key 存在钥匙串（服务名 `ai.lunamoth.pet`）。设置窗口是工具栏标签页加 SwiftUI 分组表单
+  - `Debug.swift`：开发用的自检。收到分布式通知 `ai.lunamoth.pet.debug` 后，把自己的窗口截图、菜单结构、服务状态写进 `.lunamoth/debug/`，不需要屏幕录制权限
 - **内容**：lunamoth 在 `/pet/` 提供的页面，用 pixi.js 6 加 pixi-live2d-display 0.4 渲染 Live2D。音频走 WebAudio，嘴型（`ParamMouthOpenY`）每一帧跟着实际 RMS 动。气泡在头顶，说完几秒后淡出
 - **协议**：`/v1/pet`（`stage/pet.py`）
   - 服务端 → 桌宠：`hello`（名字、模型、开场白）、`speak`（文本、WAV、表情编号）、`emote`、`bubble`、`interrupt`
@@ -141,7 +148,7 @@ Open-LLM-VTuber 的前端是预编译好的 React + Live2D，本来要配它自�
 ```
 src/freefall/character_tap.py     tap（Freefall 侧）
 src/freefall/persona.py           角色卡 → prompt 最前面（Freefall 侧）
-pet/                              macOS 桌宠外壳（Swift）、build.sh、Info.plist
+pet/                              macOS 桌宠：Sources/*.swift、Assets/（OpenChara 的图标）、build.sh、Info.plist
 src/lunamoth/
   config.py                       LUNAMOTH_* 环境变量
   persona/  card.py __init__.py   SillyTavern V1/V2/V3、PNG 卡；默认人设和台词
@@ -156,6 +163,6 @@ src/lunamoth/
   cli.py                          serve · mcp · say · card · doctor
 scripts/lunamoth_demo.py          回放一段 brain 事件，不需要模型
 scripts/lunamoth_brain_smoke.py   真实 brain + fake:demo 脚本模型 → tap → 桌宠
-scripts/lunamoth_up.sh            make pet：启动服务并打开桌宠
+scripts/lunamoth_up.sh            make pet：编译并打开桌宠（由桌宠启动服务）
 tests/test_character_tap.py tests/test_lunamoth_*.py
 ```

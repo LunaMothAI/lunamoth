@@ -63,9 +63,19 @@ def current_card():
         return None
 
 
+PROMPT_ENV = "LUNAMOTH_PROMPT"
+
+
+def extra() -> str:
+    """Free text the user wrote in the pet's settings: it follows the card."""
+    return os.environ.get(PROMPT_ENV, "").strip()
+
+
 def apply(prompt: str, card=None) -> str:
-    """Card first, then Freefall's prompt with the character's name."""
+    """Card first (then any extra persona text), then Freefall's prompt with the character's name."""
     card = card if card is not None else current_card()
+    more = extra()
     if card is None:
-        return prompt
-    return render(card) + "\n\n---\n\n" + prompt.replace("You are Freefall", f"You are {card.name}", 1)
+        return f"{more}\n\n---\n\n{prompt}" if more else prompt
+    head = render(card) + (f"\n\n{_macros(more, card.name)}" if more else "")
+    return head + "\n\n---\n\n" + prompt.replace("You are Freefall", f"You are {card.name}", 1)

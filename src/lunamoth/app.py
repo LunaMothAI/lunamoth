@@ -17,6 +17,7 @@ import contextlib
 import hmac
 import json
 import logging
+import os
 from pathlib import Path
 
 from starlette.applications import Starlette
@@ -177,7 +178,8 @@ def create(settings: Settings | None = None) -> tuple[Starlette, Character]:
     persona = load_persona(settings.card)
     model = load_model_info(settings.olv_dir, settings.live2d_model)
     greeting = persona.card.first_mes if persona.card else ""
-    greeting = greeting.replace("{{char}}", persona.name).replace("{{user}}", "你").strip()
+    user = os.environ.get("LUNAMOTH_USER", "").strip() or "你"
+    greeting = greeting.replace("{{char}}", persona.name).replace("{{user}}", user).strip()
     pet = PetStage(model, name=persona.name, emotion_map=persona.emotion_map, greeting=greeting)
     web = OLVStage(model, name=persona.name, emotion_map=persona.emotion_map)
     stage = CompositeStage(pet, web)

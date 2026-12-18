@@ -6,6 +6,7 @@
   <key>CFBundleDisplayName</key><string>LunaMoth</string>
   <key>CFBundleIdentifier</key><string>ai.lunamoth.pet</string>
   <key>CFBundleExecutable</key><string>LunaMothPet</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.0.1</string>
   <key>CFBundleVersion</key><string>1</string>

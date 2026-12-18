@@ -61,3 +61,19 @@ def test_user_name_for_macros(tmp_path, monkeypatch):
     monkeypatch.setenv(persona.ENV, str(path))
     monkeypatch.setenv("LUNAMOTH_USER", "你")
     assert "lives on 你's desktop" in system_prompt()
+
+
+def test_extra_prompt_follows_the_card(tmp_path, monkeypatch):
+    path = tmp_path / "moth.json"
+    path.write_text(json.dumps(CARD, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv(persona.ENV, str(path))
+    monkeypatch.setenv(persona.PROMPT_ENV, "{{char}} 说话不超过两句。")
+    p = system_prompt()
+    card_at, extra_at, freefall_at = p.index("# 月蛾"), p.index("月蛾 说话不超过两句。"), p.index("You are 月蛾")
+    assert card_at < extra_at < freefall_at
+
+
+def test_extra_prompt_without_a_card(monkeypatch):
+    monkeypatch.setenv(persona.PROMPT_ENV, "Be brief.")
+    p = system_prompt()
+    assert p.startswith("Be brief.\n\n---\n\n") and "You are Freefall" in p
