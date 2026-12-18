@@ -1,8 +1,41 @@
 # LunaMoth 架构
 
-LunaMoth = **Freefall（动手）+ 一个角色（开口、有脸）**。
+LunaMoth = **Freefall（动手）+ 一个住在桌面上的角色（开口、有脸）**。
 
-Freefall 是 OpenAI Skydive 的开源替代：听你说话、看屏幕、替你点和打字。它想跟你说话时，原本只会把文字写在屏幕上的气泡里。LunaMoth 把这些话交给 TTS 念出来，配上 Live2D 形象的口型和表情；你一开口，她就闭嘴。角色是谁由一张 SillyTavern 角色卡决定，默认是 OpenChara 的 LunaMoth 月蛾。
+Freefall 是 OpenAI Skydive 的开源替代：听你说话、看屏幕、替你点和打字。它想跟你说话时，原本只会把文字写在屏幕上的气泡里。LunaMoth 把这些话交给 TTS 念出来，由桌面角落的 Live2D 桌宠配上口型、表情和说话气泡；你一开口，她就闭嘴。
+
+角色是谁只由一张 SillyTavern 角色卡决定，**harness 尽量少**：卡片内容放在 Freefall prompt 的最前面，后面原样接 Freefall 自己的 prompt。
+
+## 最简 harness（`src/freefall/persona.py`）
+
+```
+# {name}
+{system_prompt}
+{description}
+Personality: {personality}
+Scenario: {scenario}
+Example dialogue: {mes_example}
+{post_history_instructions}
+
+---
+
+You are {name}, an agent that operates a macOS computer ...   ← Freefall 自己的 prompt，原样
+```
+
+- 只在设置了 `LUNAMOTH_CARD` 时生效；不设置时 prompt 和上游逐字相同
+- 空字段直接省略；`{{char}}`、`{{user}}` 会被替换
+- 规划（planner）模式、讲解（Guide）模式和 Live 模式的 prompt 都用同一个开头
+- 卡片坏了或者找不到：记一条警告，继续用上游的 prompt，不会让 brain 崩掉
+- 卡片的 `first_mes` 是开场白：第一个桌宠连上时说一次
+
+## 桌宠（`pet/` + `src/lunamoth/pet_web`）
+
+- **外壳**：`pet/LunaMothPet.swift`，一个 Swift 文件，用 Command Line Tools 编译（`pet/build.sh`）。窗口是透明、无边框、置顶的 NSPanel，所有桌面空间都显示，不抢焦点；没有 Dock 图标，只在菜单栏放一只 🦋。拖动可以移动窗口，双击可以打字。WebView 的数据只放在内存里，不往磁盘写
+- **内容**：lunamoth 在 `/pet/` 提供的页面，用 pixi.js 6 加 pixi-live2d-display 0.4 渲染 Live2D。音频走 WebAudio，嘴型（`ParamMouthOpenY`）每一帧跟着实际 RMS 动。气泡在头顶，说完几秒后淡出
+- **协议**：`/v1/pet`（`stage/pet.py`）
+  - 服务端 → 桌宠：`hello`（名字、模型、开场白）、`speak`（文本、WAV、表情编号）、`emote`、`bubble`、`interrupt`
+  - 桌宠 → 服务端：`played`、`text`（打给她的字）、`state`（Live2D 是否加载、音频是否解锁、窗口大小，`/v1/status` 里能看到，用来远程诊断）
+- **兜底**：没有 Cubism Core 或模型时，换成一只 CSS 画的小飞蛾，嘴照样会动
 
 ## 一张图
 
@@ -20,15 +53,16 @@ flowchart LR
         Director --> Speaker["Speaker<br/>排队 · 预合成 · 可打断"]
         Speaker --> TTS["TTS 适配器<br/>fake · macos-say · openai-compat · (OpenRouter)"]
         Speaker --> Stage
-        Director --> Stage["Stage<br/>OLV 协议 /client-ws"]
+        Director --> Stage["Stage<br/>桌宠 /v1/pet + OLV /client-ws"]
         Card["SillyTavern 卡<br/>extensions.lunamoth"] --> Director
     end
-    Stage -->|ws| Front["Open-LLM-VTuber 前端<br/>Live2D · 口型 · 字幕"]
+    Stage -->|ws| Pet["macOS 桌宠<br/>透明置顶窗口 · Live2D · 气泡"]
+    Stage -.->|ws，可选| Front["Open-LLM-VTuber 网页前端"]
     Agent["Claude Code / Codex / Cursor"] -->|MCP| MCP
     Agent -->|MCP| FFMCP["freefall mcp"] --> Brain
 ```
 
-一个端口（默认 12393，沿用 Open-LLM-VTuber 前端的默认值）承载所有东西：前端静态文件、Live2D 模型、前端 WebSocket、Freefall 的 tap、控制 API。
+一个端口（默认 12393，沿用 Open-LLM-VTuber 前端的默认值）承载所有东西：桌宠页面和它的 socket、浏览器前端、Live2D 模型、Freefall 的 tap、控制 API。桌宠和浏览器前端同时连着时，每句话两边都会收到（`CompositeStage`）。
 
 ## 各部分
 
@@ -50,15 +84,15 @@ flowchart LR
 | Freefall 事件 | 角色动作 |
 |---|---|
 | `say` | 念出来（`[joy]` 这类标签决定表情；没有标签时按关键词猜）；3 秒内重复的话去掉 |
-| `task.updated` active（用户发起） | 思考表情 + 一句应答（“嗯，我来。”），每个任务只说一次 |
-| `task.updated` done / stopped | 开心表情 + “好了。” / 打断 + “停下了。” |
+| `task.updated` active | 思考表情（`LUNAMOTH_ACKS=1` 时再加一句固定应答） |
+| `task.updated` done / stopped | 开心表情 / 打断 |
 | `computer.label.updated` Working | 思考表情 |
 | `computer.commands` 带坐标 | `Look(x, y)`，留给以后的视线跟随 |
 | `live.activity` 用户开口 | **立刻打断**（插话） |
 | `live.state` on | Live 模式：实时模型自带声音，`say` 只显示字幕不念，避免说两遍 |
-| `error` | 难过表情 + 字幕 + 一句话 |
+| `error` | 难过表情 + 气泡 |
 
-台词、表情映射、音色都可以写在角色卡的 `data.extensions.lunamoth` 里（见 `persona/card.py`），一张卡同时决定人设和桌面角色的行为。
+默认她只说模型让她说的话（Freefall 的 `say`），人设全部来自卡片。表情映射和音色可以选填在卡片的 `data.extensions.lunamoth` 里。
 
 ### 3. Speaker（`speech/speaker.py`）
 
@@ -106,17 +140,22 @@ Open-LLM-VTuber 的前端是预编译好的 React + Live2D，本来要配它自�
 
 ```
 src/freefall/character_tap.py     tap（Freefall 侧）
+src/freefall/persona.py           角色卡 → prompt 最前面（Freefall 侧）
+pet/                              macOS 桌宠外壳（Swift）、build.sh、Info.plist
 src/lunamoth/
   config.py                       LUNAMOTH_* 环境变量
   persona/  card.py __init__.py   SillyTavern V1/V2/V3、PNG 卡；默认人设和台词
   emotion.py                      标签、关键词、表情编号映射
   director.py                     事件 → 动作
   speech/   audio.py tts.py speaker.py
-  stage/    __init__.py olv.py    Stage 接口、记录用 Stage、OLV 前端
+  stage/    __init__.py olv.py pet.py   Stage 接口、OLV 网页前端、桌宠、CompositeStage
+  pet_web/  index.html pet.js pet.css vendor/   桌宠页面
   runtime.py                      Character：把上面几块接起来
   app.py                          Starlette 应用（全部路由）
   mcp_server.py                   lunamoth mcp
   cli.py                          serve · mcp · say · card · doctor
 scripts/lunamoth_demo.py          回放一段 brain 事件，不需要模型
+scripts/lunamoth_brain_smoke.py   真实 brain + fake:demo 脚本模型 → tap → 桌宠
+scripts/lunamoth_up.sh            make pet：启动服务并打开桌宠
 tests/test_character_tap.py tests/test_lunamoth_*.py
 ```

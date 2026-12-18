@@ -93,6 +93,7 @@ def _no_lunamoth_from_the_environment(monkeypatch: pytest.MonkeyPatch):
     """LunaMoth: a card or tap set in the developer's shell must not change upstream tests."""
     monkeypatch.delenv("LUNAMOTH_CARD", raising=False)
     monkeypatch.delenv("FREEFALL_CHARACTER_TAP", raising=False)
+    monkeypatch.delenv("LUNAMOTH_USER", raising=False)
 
 
 @pytest.fixture(autouse=True)

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LunaMoth</title>
+<link rel="stylesheet" href="pet.css">
+</head>
+<body>
+  <div id="bubble" class="bubble hidden" role="status" aria-live="polite"><span id="bubble-text"></span></div>
+  <canvas id="stage"></canvas>
+  <div id="fallback" class="fallback hidden" aria-hidden="true">
+    <div class="moth">
+      <div class="wing left"></div><div class="wing right"></div>
+      <div class="body"><div class="eye l"></div><div class="eye r"></div><div class="mouth" id="fallback-mouth"></div></div>
+    </div>
+  </div>
+  <form id="ask" class="ask hidden" autocomplete="off">
+    <input id="ask-input" placeholder="跟她说点什么…" maxlength="500">
+  </form>
+  <div id="status" class="status" title="">●</div>
+  <script src="vendor/pixi-6.5.10.min.js"></script>
+  <script src="pet.js"></script>
+</body>
+</html>

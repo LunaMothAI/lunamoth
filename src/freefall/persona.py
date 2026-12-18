@@ -19,7 +19,8 @@ ENV = "LUNAMOTH_CARD"
 
 
 def _macros(text: str, name: str) -> str:
-    for a, b in (("{{char}}", name), ("{{user}}", "the user"), ("<BOT>", name), ("<USER>", "the user")):
+    user = os.environ.get("LUNAMOTH_USER", "").strip() or "the user"
+    for a, b in (("{{char}}", name), ("{{user}}", user), ("<BOT>", name), ("<USER>", user)):
         text = text.replace(a, b).replace(a.lower(), b)
     return text.strip()
 

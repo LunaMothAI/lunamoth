@@ -53,3 +53,11 @@ def test_broken_card_is_ignored(tmp_path, monkeypatch):
     assert system_prompt().startswith("You are Freefall")
     monkeypatch.setenv(persona.ENV, str(tmp_path / "missing.json"))
     assert system_prompt().startswith("You are Freefall")
+
+
+def test_user_name_for_macros(tmp_path, monkeypatch):
+    path = tmp_path / "moth.json"
+    path.write_text(json.dumps(CARD, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv(persona.ENV, str(path))
+    monkeypatch.setenv("LUNAMOTH_USER", "你")
+    assert "lives on 你's desktop" in system_prompt()

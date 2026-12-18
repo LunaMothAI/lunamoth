@@ -81,6 +81,11 @@ class Character:
             "speaking": self.speaker.current.text if self.speaker.current else None,
             "queued": self.speaker.queue.qsize(),
             "stage_clients": len(getattr(self.stage, "clients", {}) or {}),
+            "pets": [
+                r
+                for st in getattr(self.stage, "stages", (self.stage,))
+                for r in (getattr(st, "reports", {}) or {}).values()
+            ],
             "events": self.stats.events,
             "lines": self.stats.lines,
             "interrupts": self.stats.interrupts,

@@ -162,7 +162,8 @@ class Director:
         msg = str(d.get("message", "")).strip()
         if msg:
             out.append(Subtitle(msg, "system"))
-        s = self._persona_line("error", "sadness")
-        if s:
-            out.append(s)
+        if self.acks:
+            s = self._persona_line("error", "sadness")
+            if s:
+                out.append(s)
         return out

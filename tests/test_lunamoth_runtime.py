@@ -317,3 +317,52 @@ def test_build_app_without_serve_stage():
     app = build_app(Settings(), Character(Persona(), FakeTTS(), RecordingStage()))
     with TestClient(app) as c:
         assert c.get("/v1/status").json()["stage_clients"] == 0
+
+
+# -- the desktop pet's socket ----------------------------------------------------
+
+
+def test_pet_hello_greeting_speak_report_and_interrupt(olv_dir, tmp_path):
+    card = tmp_path / "moth.json"
+    card.write_text(
+        json.dumps(
+            {"spec": "chara_card_v2", "data": {"name": "月蛾", "first_mes": "……{{user}}来了。"}}, ensure_ascii=False
+        ),
+        encoding="utf-8",
+    )
+    app, character = create(Settings(olv_dir=olv_dir, live2d_model="m", tts="fake", card=card))
+    with TestClient(app) as c:
+        assert "pet.js" in c.get("/pet/").text
+        assert c.get("/pet/vendor/pixi-6.5.10.min.js").status_code == 200
+        with c.websocket_connect("/v1/pet") as pet:
+            hello = pet.receive_json()
+            assert hello["type"] == "hello" and hello["name"] == "月蛾"
+            assert hello["model"]["url"] == "/live2d-models/m/m.model3.json"
+            assert hello["greeting"] == "……你来了。"
+            greet = pet.receive_json()  # the card's first message, spoken once
+            assert greet["type"] == "speak" and greet["text"] == "……你来了。" and greet["audio"]
+            pet.send_json({"type": "played", "id": greet["id"]})
+            pet.send_json({"type": "state", "live2d": True, "audio": "running", "width": 320})
+
+            c.post("/v1/say", json={"text": "[joy] 好了"})
+            line = pet.receive_json()
+            assert (line["type"], line["text"], line["expression"]) == ("speak", "好了", 3)
+            pet.send_json({"type": "played", "id": line["id"]})
+
+            c.post("/v1/emote", json={"emotion": "joy"})
+            assert pet.receive_json() == {"type": "emote", "expression": 3}
+            c.post("/v1/event", json={"type": "error", "data": {"code": "x", "message": "boom"}})
+            # sadness has no expression in this model: only the bubble; no canned line with acks off
+            assert pet.receive_json() == {"type": "bubble", "text": "boom", "role": "system"}
+            c.post("/v1/interrupt")
+            for _ in range(5):
+                if pet.receive_json()["type"] == "interrupt":
+                    break
+            else:
+                raise AssertionError("no interrupt")
+            st = c.get("/v1/status").json()
+            assert st["pets"] == [{"live2d": True, "audio": "running", "width": 320}]
+        with c.websocket_connect("/v1/pet") as again:
+            again.receive_json()  # hello; no second greeting
+            c.post("/v1/say", json={"text": "第二个"})
+            assert again.receive_json()["text"] == "第二个"

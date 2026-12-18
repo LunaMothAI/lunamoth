@@ -310,11 +310,19 @@ bench-report: venv
 
 # --- LunaMoth (LUNAMOTH.md) ---------------------------------------------------
 OLV ?= ../upstream/Open-LLM-VTuber
-LUNAMOTH_TESTS := tests/test_character_tap.py tests/test_lunamoth_core.py tests/test_lunamoth_runtime.py
+LUNAMOTH_TESTS := tests/test_character_tap.py tests/test_lunamoth_core.py tests/test_lunamoth_runtime.py \
+	tests/test_lunamoth_persona_prompt.py tests/test_lunamoth_brain_e2e.py
 
-.PHONY: lunamoth lunamoth-demo lunamoth-test
+.PHONY: lunamoth lunamoth-demo lunamoth-test pet pet-app
 lunamoth:
 	.venv/bin/lunamoth serve --olv-dir $(OLV)
+
+# The desktop pet: build it if needed, start the server, open the pet.
+pet:
+	LUNAMOTH_OLV_DIR=$(OLV) scripts/lunamoth_up.sh
+
+pet-app:
+	pet/build.sh
 
 lunamoth-demo:
 	.venv/bin/python scripts/lunamoth_demo.py

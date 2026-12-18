@@ -1,0 +1,147 @@
+:root {
+  --bubble-bg: rgba(255, 255, 255, 0.96);
+  --bubble-fg: #1d1b26;
+  --bubble-edge: rgba(80, 70, 120, 0.18);
+  --accent: #8b7bd8;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font-family: -apple-system, "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+
+#stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Speech bubble: above the character, tail pointing down at her. */
+.bubble {
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 28px);
+  box-sizing: border-box;
+  padding: 9px 13px;
+  border-radius: 14px;
+  background: var(--bubble-bg);
+  color: var(--bubble-fg);
+  border: 1px solid var(--bubble-edge);
+  box-shadow: 0 6px 20px rgba(20, 10, 50, 0.18);
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  z-index: 3;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+.bubble::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 12px;
+  height: 12px;
+  background: var(--bubble-bg);
+  border-right: 1px solid var(--bubble-edge);
+  border-bottom: 1px solid var(--bubble-edge);
+  transform: translateX(-50%) rotate(45deg);
+}
+.bubble.hidden { opacity: 0; transform: translateX(-50%) translateY(6px); pointer-events: none; }
+.bubble.user { background: #ece8ff; }
+.bubble.user::after { background: #ece8ff; }
+.bubble.system { color: #6b6680; font-size: 12px; }
+
+/* Typed input, opened with a double click. */
+.ask {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 4;
+}
+.ask input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--bubble-edge);
+  border-radius: 12px;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 13px;
+  background: rgba(255, 255, 255, 0.97);
+  outline: none;
+  box-shadow: 0 4px 14px rgba(20, 10, 50, 0.16);
+}
+.ask input:focus { border-color: var(--accent); }
+.ask.hidden { display: none; }
+
+/* Connection dot: only shown when something is wrong. */
+.status {
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+  font-size: 9px;
+  color: #d65b5b;
+  opacity: 0;
+  z-index: 5;
+}
+.status.down { opacity: 0.9; }
+
+/* Fallback character when no Live2D model can load. */
+.fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 24px;
+}
+.fallback.hidden { display: none; }
+.moth { position: relative; width: 190px; height: 170px; animation: bob 4s ease-in-out infinite; }
+.wing {
+  position: absolute;
+  top: 18px;
+  width: 92px;
+  height: 120px;
+  border-radius: 60% 40% 55% 45%;
+  background: radial-gradient(circle at 60% 35%, #f3efff 0 18%, #c9bdf5 19% 46%, #8b7bd8 47% 100%);
+  opacity: 0.92;
+}
+.wing.left { left: 0; transform-origin: right center; animation: flapL 3.2s ease-in-out infinite; }
+.wing.right { right: 0; transform: scaleX(-1); transform-origin: left center; animation: flapR 3.2s ease-in-out infinite; }
+.body {
+  position: absolute;
+  left: 50%;
+  top: 30px;
+  width: 62px;
+  height: 104px;
+  transform: translateX(-50%);
+  border-radius: 31px;
+  background: linear-gradient(#fbf8ff, #e2dbfa);
+  box-shadow: 0 4px 14px rgba(40, 20, 90, 0.25);
+}
+.eye { position: absolute; top: 34px; width: 8px; height: 11px; border-radius: 50%; background: #2b2540; }
+.eye.l { left: 16px; } .eye.r { right: 16px; }
+.mouth {
+  position: absolute;
+  left: 50%;
+  top: 56px;
+  width: 14px;
+  height: 3px;
+  transform: translateX(-50%);
+  border-radius: 7px;
+  background: #b0476b;
+  transition: height 0.05s linear;
+}
+@keyframes bob { 50% { transform: translateY(-6px); } }
+@keyframes flapL { 50% { transform: rotate(-7deg); } }
+@keyframes flapR { 50% { transform: scaleX(-1) rotate(-7deg); } }

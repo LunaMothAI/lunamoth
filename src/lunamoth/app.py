@@ -17,6 +17,7 @@ import contextlib
 import hmac
 import json
 import logging
+from pathlib import Path
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -31,6 +32,9 @@ from .persona import load_persona
 from .runtime import Character
 from .speech.tts import make_tts
 from .stage.olv import OLVStage, load_model_info
+from .stage.pet import CompositeStage, PetStage
+
+PET_WEB = Path(__file__).parent / "pet_web"
 
 log = logging.getLogger("lunamoth.app")
 
@@ -138,9 +142,15 @@ def build_app(settings: Settings, character: Character) -> Starlette:
         Route("/v1/status", status, methods=["GET"]),
         WebSocketRoute("/v1/tap", tap),
     ]
-    if hasattr(stage, "serve"):
-        routes.append(WebSocketRoute("/client-ws", stage.serve))
+    for sub in getattr(stage, "stages", (stage,)):
+        if isinstance(sub, PetStage):
+            routes.append(WebSocketRoute("/v1/pet", sub.serve))
+        elif hasattr(sub, "serve"):
+            routes.append(WebSocketRoute("/client-ws", sub.serve))
+    routes.append(Mount("/pet", StaticFiles(directory=PET_WEB, html=True), name="pet"))
     olv = settings.olv_dir
+    if olv and (olv / "frontend" / "libs").is_dir():
+        routes.append(Mount("/libs", StaticFiles(directory=olv / "frontend" / "libs"), name="libs"))
     if olv and (olv / "live2d-models").is_dir():
         routes.append(Mount("/live2d-models", StaticFiles(directory=olv / "live2d-models"), name="live2d"))
     if olv and (olv / "backgrounds").is_dir():
@@ -162,16 +172,25 @@ def build_app(settings: Settings, character: Character) -> Starlette:
 
 
 def create(settings: Settings | None = None) -> tuple[Starlette, Character]:
+    """The desktop pet (/v1/pet) and the Open-LLM-VTuber web frontend (/client-ws), both fed the same lines."""
     settings = settings or Settings.from_env()
     persona = load_persona(settings.card)
-    stage = OLVStage(
-        load_model_info(settings.olv_dir, settings.live2d_model), name=persona.name, emotion_map=persona.emotion_map
-    )
+    model = load_model_info(settings.olv_dir, settings.live2d_model)
+    greeting = persona.card.first_mes if persona.card else ""
+    greeting = greeting.replace("{{char}}", persona.name).replace("{{user}}", "你").strip()
+    pet = PetStage(model, name=persona.name, emotion_map=persona.emotion_map, greeting=greeting)
+    web = OLVStage(model, name=persona.name, emotion_map=persona.emotion_map)
+    stage = CompositeStage(pet, web)
     character = Character(persona, make_tts(settings, persona.voice), stage, acks=settings.acks)
 
-    async def from_frontend(text: str) -> None:
-        log.info("typed in the frontend: %s", text)
+    async def typed(text: str) -> None:
+        log.info("typed to the character: %s", text)
         await stage.subtitle(text, "user")
 
-    stage.on_user_text = from_frontend
+    async def greet() -> None:
+        if greeting:
+            await character.say(greeting)
+
+    pet.on_user_text = web.on_user_text = typed
+    pet.on_first_client = greet
     return build_app(settings, character), character
