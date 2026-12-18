@@ -14,11 +14,13 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hmac
 import json
 import logging
 import os
 import re
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from starlette.applications import Starlette
@@ -51,7 +53,10 @@ Open-LLM-VTuber checkout (with its <code>frontend</code> submodule) and restart.
 <p>Status: <a href="/v1/status">/v1/status</a></p></body>"""
 
 
-def build_app(settings: Settings, character: Character) -> Starlette:
+Reconfigure = Callable[[dict], Awaitable[dict]]
+
+
+def build_app(settings: Settings, character: Character, reconfigure: Reconfigure | None = None) -> Starlette:
     stage = character.stage
 
     def allowed(conn) -> bool:
@@ -113,6 +118,18 @@ def build_app(settings: Settings, character: Character) -> Starlette:
         actions = await character.feed(d)
         return JSONResponse({"actions": [type(a).__name__ for a in actions]})
 
+    async def config(request: Request):
+        """New settings from the pet app, applied without a restart (card, name, language, model, voice)."""
+        if not allowed(request):
+            return denied()
+        if reconfigure is None:
+            return JSONResponse({"error": "this server cannot change its settings"}, status_code=501)
+        try:
+            return JSONResponse(await reconfigure(await body(request)))
+        except Exception as e:  # a bad card or voice: keep what we had, say why
+            log.warning("settings not applied: %s", e)
+            return JSONResponse({"error": str(e)}, status_code=400)
+
     async def status(request: Request):
         if not allowed(request):
             return denied()
@@ -143,6 +160,7 @@ def build_app(settings: Settings, character: Character) -> Starlette:
         Route("/v1/interrupt", interrupt, methods=["POST"]),
         Route("/v1/event", event, methods=["POST"]),
         Route("/v1/status", status, methods=["GET"]),
+        Route("/v1/config", config, methods=["POST"]),
         WebSocketRoute("/v1/tap", tap),
     ]
     for sub in getattr(stage, "stages", (stage,)):
@@ -219,23 +237,27 @@ def ui_language() -> str:
     return "zh" if lang.startswith("zh") or lang in ("", "c", "posix") else "en"
 
 
+def _greeting(persona, user: str, lang: str) -> str:
+    """The card's first message as she says it, with {{char}} and {{user}} filled in."""
+    user = user or (persona.card.user_name if persona.card else "") or ("你" if lang == "zh" else "you")
+    text = spoken_greeting(persona.card.first_mes if persona.card else "")
+    return text.replace("{{char}}", persona.name).replace("{{user}}", user).strip()
+
+
 def create(settings: Settings | None = None) -> tuple[Starlette, Character]:
     """The desktop pet (/v1/pet) and the Open-LLM-VTuber web frontend (/client-ws), both fed the same lines."""
     settings = settings or Settings.from_env()
     persona = load_persona(settings.card)
     model = resolve_model(settings)
     lang = ui_language()
-    greeting = spoken_greeting(persona.card.first_mes if persona.card else "")
-    user = (
-        os.environ.get("LUNAMOTH_USER", "").strip()
-        or (persona.card.user_name if persona.card else "")
-        or ("你" if lang == "zh" else "you")
+    user = os.environ.get("LUNAMOTH_USER", "").strip()
+    pet = PetStage(
+        model, name=persona.name, emotion_map=persona.emotion_map, greeting=_greeting(persona, user, lang), lang=lang
     )
-    greeting = greeting.replace("{{char}}", persona.name).replace("{{user}}", user).strip()
-    pet = PetStage(model, name=persona.name, emotion_map=persona.emotion_map, greeting=greeting, lang=lang)
     web = OLVStage(model, name=persona.name, emotion_map=persona.emotion_map)
     stage = CompositeStage(pet, web)
     character = Character(persona, make_tts(settings, persona.voice), stage, acks=settings.acks)
+    now = {"settings": settings, "user": user, "lang": lang}
 
     async def typed(text: str) -> None:
         log.info("typed to the character: %s", text)
@@ -243,10 +265,55 @@ def create(settings: Settings | None = None) -> tuple[Starlette, Character]:
 
     async def greet() -> None:
         # One bubble per paragraph: a long first_mes stays readable on a small pet.
-        for part in (p.strip() for p in greeting.split("\n\n")):
+        for part in (p.strip() for p in (pet.greeting or "").split("\n\n")):
             if part:
                 await character.say(part)
 
+    async def reconfigure(d: dict) -> dict:
+        """Apply what changed. Keys: card, user, lang, live2d_model, tts, tts_base_url, tts_model, tts_voice, tts_key."""
+        old: Settings = now["settings"]
+        changes: dict = {}
+        if "card" in d:
+            changes["card"] = Path(str(d["card"])).expanduser() if str(d["card"] or "").strip() else None
+        for key in ("live2d_model", "tts"):
+            if key in d and str(d[key] or "").strip():
+                changes[key] = str(d[key]).strip()
+        for key in ("tts_model", "tts_voice"):  # may be cleared: "" = the engine's own choice
+            if key in d:
+                changes[key] = str(d[key] or "").strip()
+        if "tts_base_url" in d:
+            changes["tts_base_url"] = str(d["tts_base_url"] or "").strip() or Settings.tts_base_url
+        if "tts_key" in d:
+            os.environ[old.tts_key_env] = str(d["tts_key"] or "")
+        new = dataclasses.replace(old, **changes)
+        persona = load_persona(new.card) if new.card != old.card else character.persona
+        voice_changed = "tts_key" in d or any(
+            getattr(new, k) != getattr(old, k) for k in ("tts", "tts_base_url", "tts_model", "tts_voice")
+        )
+        tts = make_tts(new, persona.voice) if voice_changed or persona is not character.persona else None
+        now["settings"] = new
+        if "user" in d:
+            now["user"] = str(d["user"] or "").strip()
+        if d.get("lang") in ("zh", "en"):
+            now["lang"] = d["lang"]
+        character.use(persona, tts)
+        model = resolve_model(new)
+        web.name, web.model_info = persona.name, model or web.model_info
+        web.emotion_map = {**((model or {}).get("emotionMap") or {}), **persona.emotion_map}
+        await pet.update(
+            name=persona.name,
+            model_info=model,
+            emotion_map=persona.emotion_map,
+            greeting=_greeting(persona, now["user"], now["lang"]),
+            lang=now["lang"],
+        )
+        return {
+            "ok": True,
+            "name": persona.name,
+            "model": (model or {}).get("name"),
+            "tts": getattr(character.speaker.tts, "name", "?"),
+        }
+
     pet.on_user_text = web.on_user_text = typed
     pet.on_first_client = greet
-    return build_app(settings, character), character
+    return build_app(settings, character, reconfigure), character

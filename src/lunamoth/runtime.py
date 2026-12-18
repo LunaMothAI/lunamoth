@@ -30,6 +30,14 @@ class Character:
         self.speaker = Speaker(tts, stage)
         self.stats = Stats()
 
+    def use(self, persona: Persona | None = None, tts: TTS | None = None) -> None:
+        """A new card or voice while running; the next line uses it."""
+        if persona is not None:
+            self.persona = persona
+            self.director.persona = persona
+        if tts is not None:
+            self.speaker.tts = tts
+
     @classmethod
     def from_settings(cls, settings: Settings, stage) -> "Character":
         persona = load_persona(settings.card)

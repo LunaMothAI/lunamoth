@@ -52,7 +52,7 @@ extension AppDelegate {
             case "start": self.services.start()
             case "stop": self.services.stop()
             case "state":
-                let text = "character=\(self.services.character.label)\nbrain=\(self.services.brain.label)\nours=\(self.services.ours)\nrestart=\(self.services.needsRestart)\n"
+                let text = "character=\(self.services.character.label)\nbrain=\(self.services.brain.label)\nours=\(self.services.ours)\nrestart=\(self.services.needsRestart)\nclickThrough=\(self.panel.ignoresMouseEvents)\nhitCells=\(self.hit.map { "\($0.bits.filter { $0 }.count)/\($0.bits.count)" } ?? "none")\n"
                 try? text.write(to: out.appendingPathComponent("state.txt"), atomically: true, encoding: .utf8)
             default:
                 break

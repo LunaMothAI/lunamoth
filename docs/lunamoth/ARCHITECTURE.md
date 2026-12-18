@@ -43,8 +43,10 @@ You are {name}, an agent that operates a macOS computer ...   ← Freefall 自�
   - 服务端 → 桌宠：`hello`（名字、模型、开场白）、`speak`（文本、WAV、表情编号）、`emote`、`bubble`、`interrupt`
   - 桌宠 → 服务端：`played`、`text`（打给她的字）、`state`（Live2D 是否加载、音频是否解锁、窗口大小，`/v1/status` 里能看到，用来远程诊断）
 - **兜底**：没有 Cubism Core 或模型时，换成一只 CSS 画的小飞蛾，嘴照样会动
-- **模型**（`src/lunamoth/live2d.py`）：Live2D 官方免费样例模型的目录，固定在 Live2D/CubismWebSamples 的一个提交上。`lunamoth live2d list / download / import / remove` 管理 `LUNAMOTH_HOME/live2d-models/`；Cubism Core 从 Live2D 官网下载到 `LUNAMOTH_HOME/live2d/`。服务在 `/models/` 和 `/libs/` 提供这些文件。选模型的顺序：已下载或导入的 → Open-LLM-VTuber 的（如果配置了）→ 任何一个已安装的 → 小飞蛾
-- **默认角色**：`cards/quinn/quinn.{zh,en}.json`（OpenChara 的 Quinn，V2 卡）。桌宠按系统语言选默认卡，界面语言单独设置
+- **模型**（`src/lunamoth/live2d.py`）：Live2D 官方免费样例模型的目录（只有 Hiyori 和 Mao），固定在 Live2D/CubismWebSamples 的一个提交上。`lunamoth live2d list / download / import / remove` 管理 `LUNAMOTH_HOME/live2d-models/`；Cubism Core 从 Live2D 官网下载到 `LUNAMOTH_HOME/live2d/`。服务在 `/models/` 和 `/libs/` 提供这些文件。选模型的顺序：已下载或导入的 → Open-LLM-VTuber 的（如果配置了）→ 任何一个已安装的 → 小飞蛾
+- **运行中改设置**：桌宠 App 把角色卡、称呼、附加 Prompt 写进 `.lunamoth/persona.json`，大脑（`LUNAMOTH_PERSONA`）每次拼 prompt 都会按修改时间重读它；角色服务的 `POST /v1/config` 接收卡片、称呼、语言、Live2D 模型和 TTS，当场换掉，并给桌宠页面发一条 `config` 消息，页面不重连就换模型
+- **点击穿透**：页面每 250 毫秒把画面缩成 40 列的透明度网格（加上气泡和输入框的位置）发给 App，App 每秒 30 次看鼠标落在哪一格，空白处就让窗口忽略鼠标
+- **默认角色**：`cards/vesper/vesper.{zh,en}.json`（小荧 / Vesper，一张很短的 V2 卡）。桌宠按系统语言选默认卡，界面语言单独设置
 
 ## 一张图
 

@@ -4,6 +4,7 @@
 // and watches whether they are up. A service someone else started (make pet,
 // a terminal) is shown as running and left alone.
 
+import Combine
 import Foundation
 
 enum ServiceState: Equatable {
@@ -30,7 +31,9 @@ final class Services: ObservableObject {
     @Published var brain: ServiceState = .stopped
     @Published var name = ""
     @Published var speaking = false
-    /// The settings the running services were started with: a change shows "restart to apply".
+    /// What the running services were started with that cannot change while they run
+    /// (ports, the brain's model and key): a change there shows "restart to apply".
+    /// Everything else (card, name, prompt, model, voice, language) is applied live.
     @Published private(set) var launched: String?
 
     let store: SettingsStore
@@ -41,13 +44,61 @@ final class Services: ObservableObject {
     private var adopted: [String: pid_t] = [:]
     private var timer: Timer?
     private var stopping = Set<String>()
+    private var watch: Set<AnyCancellable> = []
+    private var lastLive: [String: String] = [:]
 
     init(store: SettingsStore) {
         self.store = store
         adoptLeftovers()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.poll() }
         poll()
+        // Live settings: applied a moment after the last keystroke, no restart.
+        Publishers.Merge4(
+            store.$s.map { _ in () }, store.$ttsKey.map { _ in () }, store.$openRouterKey.map { _ in () },
+            store.$openAIKey.map { _ in () }
+        )
+        .debounce(for: .milliseconds(400), scheduler: RunLoop.main)
+        .sink { [weak self] in self?.applyLive() }
+        .store(in: &watch)
     }
+
+    /// The persona the brain reads before every step (see freefall/persona.py, LUNAMOTH_PERSONA).
+    var personaFile: URL { store.dir.appendingPathComponent("persona.json") }
+
+    private func writePersona() {
+        let s = store.s
+        let obj: [String: String] = [
+            "card": store.cardFile,
+            "user": s.userName.trimmingCharacters(in: .whitespaces),
+            "prompt": s.extraPrompt.trimmingCharacters(in: .whitespacesAndNewlines),
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) else { return }
+        if (try? Data(contentsOf: personaFile)) != data { try? data.write(to: personaFile, options: .atomic) }
+    }
+
+    /// Push what changed to the running services: the brain re-reads the persona file on
+    /// its next step; the character service takes the rest over /v1/config.
+    func applyLive() {
+        writePersona()
+        let s = store.s
+        let tts = store.tts
+        let live: [String: String] = [
+            "card": store.cardFile, "user": s.userName.trimmingCharacters(in: .whitespaces),
+            "lang": s.lang.rawValue, "live2d_model": s.live2dModel,
+            "tts": tts.engine, "tts_base_url": tts.base, "tts_model": tts.model, "tts_voice": tts.voice,
+            "tts_key": tts.key,
+        ]
+        if character.isUp, live != lastLive {
+            let changed = live.filter { lastLive[$0.key] != $0.value }
+            lastLive = live
+            post("/v1/config", changed)
+        }
+        // A key typed in while only the character runs: start the brain now.
+        let hadKey = lastHadKey
+        lastHadKey = !store.openRouterKey.isEmpty
+        if !hadKey, lastHadKey, character.isUp, !brain.isUp, brain != .starting, ours { start() }
+    }
+    private lazy var lastHadKey = !store.openRouterKey.isEmpty
 
     var anyUp: Bool {
         if case .downloading = character { return true }
@@ -58,16 +109,15 @@ final class Services: ObservableObject {
 
     var needsRestart: Bool { ours && launched != nil && launched != fingerprint() }
 
-    /// Only what the services are started with: moving or resizing the pet is not a change.
+    /// Only what needs a restart: the ports, the brain's model, safety check, speech input and key.
     private func fingerprint() -> String {
-        var s = store.s
-        let base = PetSettings()
-        s.petX = nil; s.petY = nil
-        s.petScale = base.petScale; s.pinned = base.pinned; s.autoStart = base.autoStart
-        let enc = JSONEncoder()
-        enc.outputFormatting = .sortedKeys
-        let data = (try? enc.encode(s)) ?? Data()
-        return String(decoding: data, as: UTF8.self) + "|\(store.openRouterKey.hashValue)|\(store.ttsKey.hashValue)"
+        let s = store.s
+        let brainKey = (brain == .needsKey ? "" : "\(store.openRouterKey.hashValue)")
+            + (store.sttUsesOpenAI ? "|\(store.openAIKey.hashValue)" : "")
+        return [
+            "\(s.port)", "\(s.brainPort)", s.olvDir, s.plannerModel, s.decider, s.stt, s.sttLanguage,
+            s.env.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","), brainKey,
+        ].joined(separator: "|")
     }
 
     // MARK: start / stop
@@ -97,16 +147,19 @@ final class Services: ObservableObject {
         common["LUNAMOTH_UI_LANG"] = s.lang.rawValue
         if !s.userName.trimmingCharacters(in: .whitespaces).isEmpty { common["LUNAMOTH_USER"] = s.userName }
         if !store.cardFile.isEmpty { common["LUNAMOTH_CARD"] = store.cardFile }
+        writePersona()
+        common["LUNAMOTH_PERSONA"] = personaFile.path
 
         if !character.isUp {
             if let exe = store.bin("lunamoth") {
                 var env = common
-                env["LUNAMOTH_TTS"] = s.ttsEngine
+                let tts = store.tts
+                env["LUNAMOTH_TTS"] = tts.engine
                 env["LUNAMOTH_LIVE2D_MODEL"] = s.live2dModel
-                if !s.ttsBaseURL.isEmpty { env["LUNAMOTH_TTS_BASE_URL"] = s.ttsBaseURL }
-                if !s.ttsModel.isEmpty { env["LUNAMOTH_TTS_MODEL"] = s.ttsModel }
-                if !s.ttsVoice.isEmpty { env["LUNAMOTH_TTS_VOICE"] = s.ttsVoice }
-                if !store.ttsKey.isEmpty { env["LUNAMOTH_TTS_API_KEY"] = store.ttsKey }
+                if !tts.base.isEmpty { env["LUNAMOTH_TTS_BASE_URL"] = tts.base }
+                if !tts.model.isEmpty { env["LUNAMOTH_TTS_MODEL"] = tts.model }
+                if !tts.voice.isEmpty { env["LUNAMOTH_TTS_VOICE"] = tts.voice }
+                if !tts.key.isEmpty { env["LUNAMOTH_TTS_API_KEY"] = tts.key }
                 var args = ["serve", "--port", String(s.port)]
                 if !s.olvDir.isEmpty { args += ["--olv-dir", s.olvDir] }
                 launch("lunamoth", exe, args, env) { self.character = $0 }
@@ -121,10 +174,8 @@ final class Services: ObservableObject {
             } else if let exe = store.bin("freefall") {
                 var env = common
                 env["OPENROUTER_API_KEY"] = store.openRouterKey
+                if store.sttUsesOpenAI, !store.openAIKey.isEmpty { env["OPENAI_API_KEY"] = store.openAIKey }
                 env["FREEFALL_CHARACTER_TAP"] = "ws://127.0.0.1:\(s.port)/v1/tap"
-                if !s.extraPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    env["LUNAMOTH_PROMPT"] = s.extraPrompt
-                }
                 let args = [
                     "serve", "--port", String(s.brainPort), "--provider", "openrouter:\(s.plannerModel)",
                     "--decider", s.decider, "--stt", s.stt, "--stt-language", s.sttLanguage,
@@ -245,7 +296,12 @@ final class Services: ObservableObject {
                 self.character = self.mine("lunamoth") ? .running : .external
                 self.name = json["name"] as? String ?? ""
                 self.speaking = (json["speaking"] as? String) != nil
-                if !was.isUp { self.onCharacterUp?() }
+                if !was.isUp {
+                    // Up (or found running from an earlier run): make sure it has today's settings.
+                    self.lastLive = [:]
+                    self.applyLive()
+                    self.onCharacterUp?()
+                }
             } else {
                 self.speaking = false
                 if was.isUp { self.character = self.mine("lunamoth") ? .starting : .stopped }

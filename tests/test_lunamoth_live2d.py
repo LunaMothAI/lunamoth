@@ -65,7 +65,7 @@ def test_download_installs_core_and_model(tmp_path):
     info = live2d.model_info("hiyori", tmp_path)
     assert info["url"] == "/models/hiyori/Hiyori.model3.json"
     rows = {r["id"]: r for r in live2d.listing(tmp_path)}
-    assert rows["hiyori"]["installed"] and not rows["haru"]["installed"]
+    assert rows["hiyori"]["installed"] and not rows["mao"]["installed"]
     # no half-finished folders left behind
     assert [p.name for p in (tmp_path / "live2d-models").iterdir()] == ["hiyori"]
 
@@ -116,8 +116,8 @@ def test_server_serves_the_chosen_model_and_core(tmp_path):
     settings = Settings(home=tmp_path, live2d_model="hiyori", tts="silent")
     assert resolve_model(settings)["url"] == "/models/hiyori/Hiyori.model3.json"
     # a model that is not installed falls back to one that is
-    assert resolve_model(Settings(home=tmp_path, live2d_model="natori"))["name"] == "hiyori"
-    assert resolve_model(Settings(home=tmp_path / "empty", live2d_model="natori")) == {}
+    assert resolve_model(Settings(home=tmp_path, live2d_model="mao"))["name"] == "hiyori"
+    assert resolve_model(Settings(home=tmp_path / "empty", live2d_model="mao")) == {}
     app, _ = create(settings)
     with TestClient(app) as c:
         assert c.get("/models/hiyori/Hiyori.model3.json").json()["Version"] == 3

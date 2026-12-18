@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shutil
+import subprocess
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 from typing import Protocol
 
@@ -46,6 +49,47 @@ class FakeTTS:
         return murmur(text)
 
 
+_CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
+_VOICE_LINE = re.compile(r"^(.+?)\s+([a-z]{2,3}_[A-Za-z0-9]+)\s+#")
+
+
+@lru_cache(maxsize=1)
+def mac_voices() -> dict[str, str]:
+    """The voices `say` has, name -> locale (zh_CN, en_US, ...)."""
+    try:
+        out = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    got = {}
+    for line in out.splitlines():
+        m = _VOICE_LINE.match(line)
+        if m:
+            got[m.group(1).strip()] = m.group(2)
+    return got
+
+
+# Chinese voices to try first: Tingting is the classic Mandarin one on every Mac.
+_ZH_FIRST = ("Tingting", "Meijia", "Sinji")
+
+
+def mac_voice_for(text: str, chosen: str = "", voices: dict[str, str] | None = None) -> str:
+    """The voice for a line. The system voice skips Chinese entirely when the Mac is set to
+    English, so a line with Chinese in it gets a Chinese voice unless the chosen one is one."""
+    if not _CJK.search(text):
+        return chosen
+    voices = mac_voices() if voices is None else voices
+    if chosen and voices.get(chosen, "").startswith("zh"):
+        return chosen
+    for name in _ZH_FIRST:
+        if name in voices:
+            return name
+    for locale in ("zh_CN", "zh_TW", "zh_HK"):
+        for name, loc in voices.items():
+            if loc == locale:
+                return name
+    return chosen
+
+
 class MacSayTTS:
     name = "macos-say"
 
@@ -59,8 +103,9 @@ class MacSayTTS:
         with tempfile.TemporaryDirectory(prefix="lunamoth-say-") as d:
             out = Path(d) / "line.wav"
             args = [say, "-o", str(out), "--file-format=WAVE", f"--data-format=LEI16@{self.rate}"]
-            if self.voice:
-                args += ["-v", self.voice]
+            voice = mac_voice_for(text, self.voice)
+            if voice:
+                args += ["-v", voice]
             proc = await asyncio.create_subprocess_exec(
                 *args, "--", text, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
             )

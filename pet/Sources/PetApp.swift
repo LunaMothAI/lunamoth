@@ -62,6 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     var settings: SettingsWindowController?
     var retryTimer: Timer?
     var watch: Set<AnyCancellable> = []
+    /// Where she is in the window (from the page), so clicks elsewhere go to what is behind.
+    var hit: HitMask?
+    var hitTimer: Timer?
 
     var petURL: URL {
         let raw = ProcessInfo.processInfo.environment["LUNAMOTH_PET_URL"]
@@ -75,6 +78,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         makePanel()
         makeStatusItem()
         installDebugHook()
+        // Click-through: 30 times a second, take clicks only when the pointer is over her.
+        hitTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            self?.updateClickThrough()
+        }
         quitOnSIGTERM()
 
         services.models = models
@@ -197,10 +204,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     // The page tells us when the text box closes, so drags work again.
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
+        if let h = body["hit"] as? [String: Any], let mask = HitMask(h) {
+            hit = mask
+            updateClickThrough()
+        }
         if let typing = body["typing"] as? Bool {
             web.typing = typing
             if !typing, settings?.window?.isVisible != true { NSApp.hide(nil); panel.orderFrontRegardless() }
         }
+    }
+
+    func updateClickThrough() {
+        guard let panel, panel.isVisible else { return }
+        let take: Bool
+        if web.typing || hit == nil {
+            take = true
+        } else if NSEvent.pressedMouseButtons != 0 {
+            take = !panel.ignoresMouseEvents // keep whatever a drag started with
+        } else {
+            let p = NSEvent.mouseLocation, f = panel.frame
+            take = f.contains(p) && hit!.covers(x: (p.x - f.minX) / f.width, y: (f.maxY - p.y) / f.height)
+        }
+        if panel.ignoresMouseEvents == take { panel.ignoresMouseEvents = !take }
     }
 
     // MARK: menus
@@ -307,11 +332,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         return menu
     }
 
-    /// "Talk to 小Q…": her name when we know it.
+    /// "Talk to 小荧…": her name when we know it.
     var talkTitle: String {
         let n = services.name
         if n.isEmpty { return T("跟她说话…", "Talk to Her…") }
-        // Chinese puts a space around a Latin name: 跟 Quinn 说话 / 跟小Q说话
+        // Chinese puts a space around a Latin name: 跟 Vesper 说话 / 跟小荧说话
         let latin = n.unicodeScalars.first.map { $0.isASCII } ?? false
         return T(latin ? "跟 \(n) 说话…" : "跟\(n)说话…", "Talk to \(n)…")
     }
@@ -401,4 +426,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc func quit() { NSApp.terminate(nil) }
+}
+
+/// A coarse picture of where the pet is drawn: cols x rows cells, "1" where she is.
+struct HitMask {
+    let cols: Int
+    let rows: Int
+    let bits: [Bool]
+
+    init?(_ d: [String: Any]) {
+        guard let c = d["cols"] as? Int, let r = d["rows"] as? Int, let s = d["bits"] as? String,
+              c > 0, r > 0, s.count == c * r
+        else { return nil }
+        cols = c
+        rows = r
+        bits = s.map { $0 == "1" }
+    }
+
+    /// x, y from the window's top left, 0...1.
+    func covers(x: CGFloat, y: CGFloat) -> Bool {
+        let cx = min(cols - 1, max(0, Int(x * CGFloat(cols))))
+        let cy = min(rows - 1, max(0, Int(y * CGFloat(rows))))
+        return bits[cy * cols + cx]
+    }
 }

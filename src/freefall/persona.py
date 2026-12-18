@@ -4,10 +4,17 @@ When LUNAMOTH_CARD names a SillyTavern card (.json or .png), the planner and
 the Live model get the card first, then Freefall's own prompt unchanged except
 that "You are Freefall" becomes the character's name. No other instructions.
 Unset: the prompts are exactly upstream's.
+
+LUNAMOTH_PERSONA may name a small JSON file {"card", "user", "prompt"} that the
+desktop pet rewrites whenever those settings change. It is read again on every
+prompt (cached by its mtime), so a new card or prompt applies from the next step
+without restarting the brain. Its keys win over LUNAMOTH_CARD, LUNAMOTH_USER and
+LUNAMOTH_PROMPT.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from functools import lru_cache
@@ -16,10 +23,35 @@ from pathlib import Path
 log = logging.getLogger("freefall.persona")
 
 ENV = "LUNAMOTH_CARD"
+FILE_ENV = "LUNAMOTH_PERSONA"
+
+
+@lru_cache(maxsize=4)
+def _read_file(path: str, stamp: tuple[int, int]) -> dict:
+    try:
+        got = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        log.warning("persona file %s not used: %s", path, e)
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def _setting(key: str, env: str) -> str:
+    """One persona setting: the live file's value when it has the key, else the environment's."""
+    path = os.environ.get(FILE_ENV, "").strip()
+    if path:
+        try:
+            st = Path(path).stat()
+            got = _read_file(path, (st.st_mtime_ns, st.st_size))
+        except OSError:
+            got = {}
+        if key in got:
+            return str(got[key] or "").strip()
+    return os.environ.get(env, "").strip()
 
 
 def _macros(text: str, name: str, card_user: str = "") -> str:
-    user = os.environ.get("LUNAMOTH_USER", "").strip() or card_user or "the user"
+    user = _setting("user", "LUNAMOTH_USER") or card_user or "the user"
     for a, b in (("{{char}}", name), ("{{user}}", user), ("<BOT>", name), ("<USER>", user)):
         text = text.replace(a, b).replace(a.lower(), b)
     return text.strip()
@@ -56,7 +88,7 @@ def _load(path: str, mtime: float):
 
 
 def current_card():
-    path = os.environ.get(ENV, "").strip()
+    path = _setting("card", ENV)
     if not path:
         return None
     p = Path(path).expanduser()
@@ -72,7 +104,7 @@ PROMPT_ENV = "LUNAMOTH_PROMPT"
 
 def extra() -> str:
     """Free text the user wrote in the pet's settings: it follows the card."""
-    return os.environ.get(PROMPT_ENV, "").strip()
+    return _setting("prompt", PROMPT_ENV)
 
 
 def apply(prompt: str, card=None) -> str:

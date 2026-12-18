@@ -27,14 +27,14 @@ LUNAMOTH_CARD=card.json .venv/bin/python scripts/lunamoth_brain_smoke.py "打开
 
 ## 默认角色和形象
 
-- **角色**：OpenChara 的 Quinn（小Q），LunaMoth 项目的数字实习生。`cards/quinn/` 里有中文 `quinn.zh.json` 和英文 `quinn.en.json` 两张卡，都是标准的 Character Card V2 格式（兼容 SillyTavern），Apache-2.0。默认用哪张看系统语言；在设置里可以换成任何一张 .json 或 .png 卡。切换界面语言不会更换角色卡
+- **角色**：**小荧 / Vesper**，被屏幕微光吸引来、住在你桌面上的小生物。反应快、嘴有点欠、带点小得意，但干活靠谱、不编结果，危险操作先问你；每句话都很短，方便念出来。人设刻意写得简单：没有世界书，没有复杂背景。`cards/vesper/` 里有中文 `vesper.zh.json` 和英文 `vesper.en.json` 两张卡，都是标准的 Character Card V2 格式（兼容 SillyTavern）。默认用哪张看系统语言；在设置里可以换成任何一张 .json 或 .png 卡。切换界面语言不会更换角色卡
 - **从卡片里读什么**：人设字段（system_prompt、description、personality、scenario、mes_example、post_history_instructions）、开场白、世界书里常驻（`constant`）的条目（最多 1500 字），以及 `extensions.chara.user_name`（卡片怎么称呼你）。不读 `alternate_greetings`，也不按关键词触发世界书条目，不做酒馆那一套 harness
-- **形象**：Live2D 官方的免费样例模型。默认只下载 **Hiyori（桃濑日和）**，也就是 Neuro-sama 早期用的那个模型。另外七个（Haru、Mao、Natori、Rice、Ren、Mark、Wanko）在设置 → 形象里点一下就能下载，也可以导入你自己的 Cubism 3/4/5 模型（带 `.model3.json` 的文件夹）
+- **形象**：Live2D 官方的免费样例模型，目录里只有两个：默认下载的 **Hiyori（桃濑日和）**，也就是 Neuro-sama 早期用的那个模型；以及 **Mao（真绪）**，在设置 → 形象里点一下就能下载。也可以导入你自己的 Cubism 3/4/5 模型（带 `.model3.json` 的文件夹）
 - 模型和 Live2D Cubism Core 都是在你自己的机器上从 Live2D 官方下载的，遵循 Live2D 的许可，不放进本仓库。命令行同样能用：
 
 ```bash
 .venv/bin/lunamoth live2d list
-.venv/bin/lunamoth live2d download natori
+.venv/bin/lunamoth live2d download mao
 .venv/bin/lunamoth live2d import ~/Downloads/MyModel
 ```
 
@@ -42,20 +42,28 @@ LUNAMOTH_CARD=card.json .venv/bin/python scripts/lunamoth_brain_smoke.py "打开
 
 - **菜单栏的飞蛾**（单色模板图标，和 OpenChara 同一只）：实心表示服务在运行，变淡表示已停止。菜单里能看到角色和大脑的状态，可以启动或停止 LunaMoth、显示或隐藏桌宠、打开日志、打开设置（⌘,）、退出
 - **桌宠本身**：拖动可以移动，双击可以打字给她；右键菜单里有：跟她说话、让她安静、大小（小 / 中 / 大）、保持在最前、回到右下角、更换形象、启动或停止、设置、隐藏
-- **设置窗口**（五个标签页，中英文界面，默认跟随系统语言）
+- **设置窗口**（四个标签页，中英文界面，默认跟随系统语言）
   - 通用：服务状态，启动、停止、重启，界面语言，打开 LunaMoth 时自动启动服务，登录时打开，端口，版本号
-  - 角色：角色卡（默认、小Q、Quinn，或其他卡片），会显示头像、名字和开场白；你的称呼；附加 Prompt
+  - 角色：角色卡（默认、小荧、Vesper，或其他卡片），会显示名字、一句话介绍和开场白；你的称呼；附加 Prompt
   - 形象：选择 Live2D 模型、下载、导入、移除
-  - 模型：OpenRouter API Key（存在钥匙串里）、规划模型、安全检查、语音识别和语言
-  - 语音：TTS 引擎（占位音 / 静音 / macOS 朗读 / OpenAI 兼容接口）、接口地址、模型、音色、Key，以及试听按钮
-- 设置改了会自动保存；如果服务正在运行，设置窗口顶部会提示“重启服务”，点一下就生效
+  - 模型与语音，分三块：
+    - 大脑：OpenRouter API Key（存在钥匙串里）、规划模型（推荐的几个直接选，也能填别的 OpenRouter 模型）、安全检查（本地规则 / 用规划模型判断 / 自定义）
+    - 她的声音：macOS 朗读（可选音色，默认自动：中文句子用中文音色）、在线语音（OpenAI 的模型和音色直接选，或者填其他兼容接口）、占位音、静音，以及试听按钮
+    - 听你说话：语音识别（关闭 / OpenAI 快速 / OpenAI 高精度 / 自定义）、OpenAI Key、你说的语言。OpenAI 的 Key 和在线语音共用一个
+- 设置改了会自动保存，大多数立即生效、不用重启：
+  - 角色卡、你的称呼、附加 Prompt：大脑每一步都会重新读 `.lunamoth/persona.json`，从她的下一步开始用新的人设（Live 模式从下一次对话开始）
+  - 形象、语音、界面语言：桌宠当场换模型、换声音、换语言
+  - 只有端口、规划模型、安全检查、语音识别这几项要重启大脑，设置窗口顶部会提示“重启”
+  - 填进 OpenRouter Key 后，大脑会自动启动
+- 桌宠只在角色本身和气泡上接收点击；窗口里空白的地方，点击会落到后面的窗口
+- macOS 朗读：句子里有中文时，自动换成中文音色（优先 Tingting），不然英文系统的默认音色会把中文全部跳过
 - 退出桌宠时，它启动的服务也会一起停掉。桌宠崩溃后重新打开，会接管上次留下的服务
 - 设置保存在 `.lunamoth/settings.json`（不进 git），日志在 `.lunamoth/logs/`。设置文件里的 `env` 字段可以给两个服务额外加环境变量
 
 ## 接上真正的 Freefall
 
 1. 打开桌宠的设置 → 模型，填 OpenRouter API Key 和规划模型；在角色页选好卡片
-2. 点“重启服务”。现在大脑也会启动，监听 8765 端口，并且已经接到桌宠上
+2. 大脑会自动启动，监听 8765 端口，并且已经接到桌宠上
 3. 打开 Freefall 的 App（`app/build/Freefall.app`，或者从 Freefall 官网安装）。它发现大脑已经在跑，会直接连上去
 4. 在 Freefall 的设置里把 **Speak replies** 关掉，不然同一句话会说两遍
 
@@ -99,4 +107,4 @@ make lunamoth-test     # 44 项：tap、角色卡 prompt、Director、Speaker、
 
 ## 许可
 
-代码：MIT（与 Freefall 相同，见 LICENSE）。`src/lunamoth/pet_web/vendor` 里的 pixi.js 和 pixi-live2d-display 是 MIT。`cards/quinn` 和 `pet/Assets` 来自 OpenChara，Apache-2.0。Live2D Cubism Core 和样例模型遵循 Live2D 自己的许可（Proprietary Software License、Free Material License），在你的机器上从 Live2D 官方下载，不放进本仓库。
+代码：MIT（与 Freefall 相同，见 LICENSE）。`src/lunamoth/pet_web/vendor` 里的 pixi.js 和 pixi-live2d-display 是 MIT。`cards/vesper` 是为本项目写的（MIT）；`pet/Assets` 来自 OpenChara，Apache-2.0。Live2D Cubism Core 和样例模型遵循 Live2D 自己的许可（Proprietary Software License、Free Material License），在你的机器上从 Live2D 官方下载，不放进本仓库。

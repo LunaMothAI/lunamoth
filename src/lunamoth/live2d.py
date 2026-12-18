@@ -14,12 +14,13 @@ of Live2D/CubismWebSamples).
     lunamoth live2d list
     lunamoth live2d download hiyori
     lunamoth live2d import ~/Downloads/MyModel
-    lunamoth live2d remove natori
+    lunamoth live2d remove mao
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -31,6 +32,8 @@ from pathlib import Path, PurePosixPath
 
 import httpx
 
+log = logging.getLogger("lunamoth.live2d")
+
 SAMPLES_COMMIT = "b1de66b0b1f1cb881d95fb6158622aeb6a2827bd"
 SAMPLES_URL = f"https://raw.githubusercontent.com/Live2D/CubismWebSamples/{SAMPLES_COMMIT}/Samples/Resources"
 CORE_URL = "https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js"
@@ -40,7 +43,6 @@ META = "lunamoth.json"
 
 # The emotions the Director uses -> each model's expression index (Expressions order in model3.json).
 _MAO = {"neutral": 0, "anger": 2, "disgust": 2, "fear": 1, "joy": 3, "smirk": 3, "sadness": 1, "surprise": 3}
-_NATORI = {"neutral": 2, "anger": 0, "disgust": 0, "fear": 3, "joy": 4, "smirk": 1, "sadness": 3, "surprise": 5}
 
 
 @dataclass(frozen=True)
@@ -65,13 +67,7 @@ CATALOG: tuple[Sample, ...] = (
         "Neuro-sama 早期用的免费模型",
         4.9,
     ),
-    Sample("haru", "Haru", "Haru", "春", "Office lady, many motions", "职场女性，动作多", 4.3),
     Sample("mao", "Mao", "Mao", "真绪", "Witch with a paintbrush", "拿画笔的小魔女", 4.3, _MAO),
-    Sample("natori", "Natori", "Natori", "名取", "Young man with expressive faces", "表情丰富的男生", 3.5, _NATORI),
-    Sample("rice", "Rice", "Rice", "莱斯", "Mage girl", "魔法少女", 3.2),
-    Sample("ren", "Ren", "Ren", "莲", "Boy in a hoodie", "穿连帽衫的男生", 2.5),
-    Sample("mark", "Mark", "Mark", "马克", "Simple, light", "简洁轻量", 0.7),
-    Sample("wanko", "Wanko", "Wanko", "小狗", "A dog in a bowl", "碗里的小狗", 0.8),
 )
 BY_ID = {s.id: s for s in CATALOG}
 
@@ -164,7 +160,12 @@ def model_info(name: str, base: Path | None = None) -> dict | None:
     rel = path.relative_to(models_dir(base)).as_posix()
     meta = _meta(models_dir(base) / name)
     emotion = meta.get("emotion_map") or (BY_ID[name].emotion_map if name in BY_ID else {})
-    return {"name": name, "url": f"/models/{rel}", "emotionMap": dict(emotion), "kScale": meta.get("kScale", 1.0)}
+    return {
+        "name": name,
+        "url": f"/models/{rel}",
+        "emotionMap": dict(emotion),
+        "kScale": meta.get("kScale", 1.0),
+    }
 
 
 # -- fetching ----------------------------------------------------------------------

@@ -39,8 +39,13 @@ struct PetSettings: Codable, Equatable {
     var decider = "local"
     var stt = "off"
     var sttLanguage = "zh"
-    // Voice
+    // Voice: fake | silent | macos-say | openai-compat
     var ttsEngine = "fake"
+    var macVoice = ""  // "" = automatic (a Chinese voice for Chinese lines)
+    var ttsService = "openai"  // openai-compat: openai | custom
+    var openaiTTSModel = "gpt-4o-mini-tts"
+    var openaiTTSVoice = "coral"
+    // a custom OpenAI-compatible endpoint
     var ttsBaseURL = ""
     var ttsModel = ""
     var ttsVoice = ""
@@ -108,6 +113,8 @@ final class SettingsStore: ObservableObject {
     }
     @Published var openRouterKey: String { didSet { if openRouterKey != oldValue { Keychain.set("openrouter", openRouterKey) } } }
     @Published var ttsKey: String { didSet { if ttsKey != oldValue { Keychain.set("tts", ttsKey) } } }
+    /// OpenAI: speech to text and the OpenAI voice share it.
+    @Published var openAIKey: String { didSet { if openAIKey != oldValue { Keychain.set("openai", openAIKey) } } }
 
     init() {
         repo = SettingsStore.findRepo()
@@ -121,14 +128,32 @@ final class SettingsStore: ObservableObject {
         s = SettingsStore.load(dir.appendingPathComponent("settings.json"))
         openRouterKey = Keychain.get("openrouter")
         ttsKey = Keychain.get("tts")
+        openAIKey = Keychain.get("openai")
         uiLang = s.lang
     }
 
     var logs: URL { dir.appendingPathComponent("logs") }
 
-    /// The built-in Quinn card for a language (cards/quinn/quinn.<lang>.json in the checkout).
+    /// What the character service is told about her voice, whichever engine is chosen.
+    var tts: (engine: String, base: String, model: String, voice: String, key: String) {
+        switch s.ttsEngine {
+        case "macos-say":
+            return ("macos-say", "", "", s.macVoice, "")
+        case "openai-compat" where s.ttsService == "openai":
+            return ("openai-compat", "https://api.openai.com/v1", s.openaiTTSModel, s.openaiTTSVoice, openAIKey)
+        case "openai-compat":
+            return ("openai-compat", s.ttsBaseURL, s.ttsModel, s.ttsVoice, ttsKey)
+        default:
+            return (s.ttsEngine, "", "", "", "")
+        }
+    }
+
+    /// Speech to text needs OpenAI's key when it is an openai: spec.
+    var sttUsesOpenAI: Bool { s.stt.hasPrefix("openai:") }
+
+    /// The built-in card for a language: 小荧 / Vesper (cards/vesper/vesper.<lang>.json in the checkout).
     func builtinCard(_ lang: Lang) -> String {
-        repo?.appendingPathComponent("cards/quinn/quinn.\(lang.rawValue).json").path ?? ""
+        repo?.appendingPathComponent("cards/vesper/vesper.\(lang.rawValue).json").path ?? ""
     }
 
     /// The card file the services get. The default follows the system language, not the interface language.
@@ -178,25 +203,17 @@ final class SettingsStore: ObservableObject {
 /// Just enough of a SillyTavern card to show who it is in Settings.
 struct CardPreview {
     var name: String
-    var version: String  // the card's own character_version, not the file format
     var tagline: String
     var greeting: String
     var userName: String
-    var avatar: String?
 
     static func read(_ path: String) -> CardPreview? {
         guard !path.isEmpty, let data = FileManager.default.contents(atPath: path) else { return nil }
-        let isPNG = path.lowercased().hasSuffix(".png")
-        let json: Data? = isPNG ? pngCard(data) : data
+        let json: Data? = path.lowercased().hasSuffix(".png") ? pngCard(data) : data
         guard let json, let obj = try? JSONSerialization.jsonObject(with: json) as? [String: Any] else { return nil }
         let d = obj["data"] as? [String: Any] ?? obj
         let ext = d["extensions"] as? [String: Any] ?? [:]
         let chara = ext["chara"] as? [String: Any] ?? [:]
-        var avatar: String? = isPNG ? path : nil
-        if let file = chara["avatar_file"] as? String {
-            let p = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent(file).path
-            if FileManager.default.fileExists(atPath: p) { avatar = p }
-        }
         let greeting = (d["first_mes"] as? String ?? "")
             .split(separator: "\n", omittingEmptySubsequences: false)
             .filter { line in
@@ -206,11 +223,9 @@ struct CardPreview {
             .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         return CardPreview(
             name: d["name"] as? String ?? "?",
-            version: d["character_version"] as? String ?? "",
             tagline: chara["tagline"] as? String ?? "",
             greeting: greeting,
-            userName: chara["user_name"] as? String ?? "",
-            avatar: avatar)
+            userName: chara["user_name"] as? String ?? "")
     }
 
     /// The base64 JSON in a PNG's `ccv3` or `chara` tEXt chunk.
@@ -234,4 +249,33 @@ struct CardPreview {
         guard let b64 = found["ccv3"] ?? found["chara"] else { return nil }
         return Data(base64Encoded: b64)
     }
+}
+
+// MARK: macOS voices
+
+/// The voices `say` has (name and locale), read once.
+enum MacVoices {
+    struct Voice: Hashable { let name: String; let locale: String }
+
+    static let all: [Voice] = {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+        p.arguments = ["-v", "?"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return [] }
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        let re = try! NSRegularExpression(pattern: #"^(.+?)\s+([a-z]{2,3}_[A-Za-z0-9]+)\s+#"#)
+        return text.split(separator: "\n").compactMap { line in
+            let l = String(line)
+            guard let m = re.firstMatch(in: l, range: NSRange(l.startIndex..., in: l)),
+                  let n = Range(m.range(at: 1), in: l), let c = Range(m.range(at: 2), in: l)
+            else { return nil }
+            return Voice(name: l[n].trimmingCharacters(in: .whitespaces), locale: String(l[c]))
+        }
+    }()
+
+    static func of(_ prefix: String) -> [Voice] { all.filter { $0.locale.hasPrefix(prefix) } }
 }

@@ -56,6 +56,17 @@ class PetStage:
         self.on_first_client: Callable[[], Awaitable[None]] | None = None
         self._greeted = False
 
+    async def update(
+        self, *, name: str, model_info: dict | None, emotion_map: dict[str, int] | None, greeting: str | None, lang: str
+    ) -> None:
+        """New settings while running: open pets change name, language and model without reconnecting."""
+        self.model_info = model_info if model_info and model_info.get("url") else None
+        self.name = name
+        self.emotion_map = {**((model_info or {}).get("emotionMap") or {}), **(emotion_map or {})}
+        self.greeting = greeting or None
+        self.lang = lang
+        await self._broadcast({"type": "config", "name": self.name, "model": self.model_info, "lang": self.lang})
+
     async def serve(self, ws: WebSocket) -> None:
         await ws.accept()
         uid = uuid.uuid4().hex

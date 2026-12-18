@@ -10,6 +10,8 @@
   const statusDot = $("status");
   const ask = $("ask");
   const askInput = $("ask-input");
+  // The desktop app's message channel (absent in a plain browser).
+  const native = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.pet;
 
   const state = {
     connected: false,
@@ -184,26 +186,94 @@
     if (!model || !model.url) throw new Error("no Live2D model configured");
     if (!window.Live2DCubismCore) await loadScript("/libs/live2dcubismcore.min.js");
     if (!(window.PIXI && PIXI.live2d)) await loadScript("vendor/pixi-live2d-display-0.4.0-cubism4.min.js");
-    // The browser build has no ticker of its own: without this the model never updates or draws.
-    PIXI.live2d.Live2DModel.registerTicker(PIXI.Ticker);
-    app = new PIXI.Application({
-      view: $("stage"),
-      backgroundAlpha: 0,
-      antialias: true,
-      autoDensity: true,
-      resolution: window.devicePixelRatio || 1,
-      resizeTo: document.documentElement,
-    });
+    if (!app) {
+      // The browser build has no ticker of its own: without this the model never updates or draws.
+      PIXI.live2d.Live2DModel.registerTicker(PIXI.Ticker);
+      app = new PIXI.Application({
+        view: $("stage"),
+        backgroundAlpha: 0,
+        antialias: true,
+        autoDensity: true,
+        resolution: window.devicePixelRatio || 1,
+        resizeTo: document.documentElement,
+      });
+      window.addEventListener("resize", () => requestAnimationFrame(fit));
+      app.renderer.on("resize", fit);
+    }
     const m = await PIXI.live2d.Live2DModel.from(model.url, { autoInteract: false });
+    const old = state.model;
     state.model = m;
+    state.modelUrl = model.url;
     app.stage.addChild(m);
+    if (old) { app.stage.removeChild(old); try { old.destroy(); } catch (_) {} }
     fit();
-    window.addEventListener("resize", () => requestAnimationFrame(fit));
-    app.renderer.on("resize", fit);
     m.internalModel.on("beforeModelUpdate", () => {
       try { m.internalModel.coreModel.setParameterValueById("ParamMouthOpenY", state.mouth); } catch (_) {}
     });
   }
+
+  // New settings while running (a card, a model, a language) without reloading the page.
+  async function onConfig(msg) {
+    applyNames(msg);
+    const url = msg.model && msg.model.url;
+    if (!url || url === state.modelUrl) return;
+    try {
+      await useLive2D(msg.model);
+      if (state.fallback) { state.fallback = false; $("fallback").classList.add("hidden"); }
+      lastError = "";
+    } catch (e) {
+      lastError = String(e && e.message || e);
+      if (!state.model) useFallback(lastError);
+    }
+    report();
+  }
+
+  // --- where clicks land --------------------------------------------------------
+  // The window is a rectangle but she is not: the app lets clicks through
+  // wherever this mask says there is nothing (no model pixels, bubble or text box).
+
+  const MASK_COLS = 40;
+  const maskCanvas = document.createElement("canvas");
+  let lastMask = "";
+  function hitMask() {
+    const w = document.documentElement.clientWidth, h = document.documentElement.clientHeight;
+    if (!w || !h) return;
+    const cols = MASK_COLS, rows = Math.max(1, Math.round((MASK_COLS * h) / w));
+    maskCanvas.width = cols;
+    maskCanvas.height = rows;
+    const c = maskCanvas.getContext("2d", { willReadFrequently: true });
+    c.clearRect(0, 0, cols, rows);
+    if (app && state.model && !state.fallback) {
+      app.renderer.render(app.stage); // draw now, so the canvas still holds the frame below
+      c.drawImage(app.view, 0, 0, cols, rows);
+    }
+    c.fillStyle = "#000";
+    for (const el of [bubble, ask, state.fallback ? $("fallback") : null]) {
+      if (!el || el.classList.contains("hidden")) continue;
+      const r = el.getBoundingClientRect();
+      c.fillRect((r.left / w) * cols, (r.top / h) * rows, (r.width / w) * cols + 1, (r.height / h) * rows + 1);
+    }
+    const px = c.getImageData(0, 0, cols, rows).data;
+    let bits = "";
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        // A cell counts when it or a neighbour is drawn: a little margin around her edge.
+        let on = false;
+        for (let dy = -1; dy <= 1 && !on; dy++) {
+          for (let dx = -1; dx <= 1 && !on; dx++) {
+            const yy = y + dy, xx = x + dx;
+            if (yy >= 0 && yy < rows && xx >= 0 && xx < cols && px[(yy * cols + xx) * 4 + 3] > 24) on = true;
+          }
+        }
+        bits += on ? "1" : "0";
+      }
+    }
+    if (bits !== lastMask && native) {
+      lastMask = bits;
+      native.postMessage({ hit: { cols, rows, bits } });
+    }
+  }
+  setInterval(hitMask, 250);
 
   function useFallback(reason) {
     console.warn("Live2D unavailable, using the built-in moth:", reason);
@@ -249,10 +319,14 @@
     });
   }
 
-  async function onHello(msg) {
+  function applyNames(msg) {
     document.title = msg.name || "LunaMoth";
     document.documentElement.lang = msg.lang === "en" ? "en" : "zh-CN";
     askInput.placeholder = msg.lang === "en" ? `Say something to ${msg.name || "her"}…` : "跟她说点什么…";
+  }
+
+  async function onHello(msg) {
+    applyNames(msg);
     if (started) { report(); return; }
     started = true;
     try {
@@ -285,6 +359,7 @@
       try { msg = JSON.parse(ev.data); } catch (_) { return; }
       switch (msg.type) {
         case "hello": onHello(msg); break;
+        case "config": onConfig(msg); break;
         case "speak": speak(msg); break;
         case "emote": setExpression(msg.expression); break;
         case "bubble": showBubble(msg.text, msg.role || "agent", 3500 + Math.min(5000, msg.text.length * 60)); break;
@@ -298,7 +373,6 @@
   // In the desktop app the double click is caught natively (a drag would swallow
   // it) and calls __petAsk; in a browser the page's own dblclick does.
 
-  const native = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.pet;
   function setAsk(open) {
     ask.classList.toggle("hidden", !open);
     if (open) askInput.focus();
