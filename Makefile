@@ -307,3 +307,17 @@ bench-speed: venv
 bench-report: venv
 	$(PY) scripts/bench_report.py
 
+
+# --- LunaMoth (LUNAMOTH.md) ---------------------------------------------------
+OLV ?= ../upstream/Open-LLM-VTuber
+LUNAMOTH_TESTS := tests/test_character_tap.py tests/test_lunamoth_core.py tests/test_lunamoth_runtime.py
+
+.PHONY: lunamoth lunamoth-demo lunamoth-test
+lunamoth:
+	.venv/bin/lunamoth serve --olv-dir $(OLV)
+
+lunamoth-demo:
+	.venv/bin/python scripts/lunamoth_demo.py
+
+lunamoth-test:
+	.venv/bin/python -m pytest $(LUNAMOTH_TESTS)

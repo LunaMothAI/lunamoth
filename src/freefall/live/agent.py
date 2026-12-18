@@ -25,7 +25,7 @@ from typing import Any
 
 from PIL import Image, ImageChops
 
-from .. import draw
+from .. import draw, persona
 from ..audio.utterance import is_stop
 from ..commands import POINTER, VERB_ALIASES, Command, Rejected, parse_line
 from ..decide.base import Question
@@ -316,7 +316,7 @@ class LiveAgent:
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
-        await self.backend.connect(LIVE_PROMPT, TOOLS)
+        await self.backend.connect(persona.apply(LIVE_PROMPT), TOOLS)
         self.metrics.started_t = self.s.clock.now()
         self.loops = [
             asyncio.create_task(self._events()),

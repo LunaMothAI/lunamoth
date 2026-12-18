@@ -1,0 +1,177 @@
+"""The LunaMoth server: one loopback port for everything.
+
+/                 the Live2D frontend (Open-LLM-VTuber's prebuilt web UI)
+/live2d-models/   its models
+/client-ws        the frontend's socket (lunamoth.stage.olv)
+/v1/tap           Freefall's character tap (FREEFALL_CHARACTER_TAP)
+/v1/say           POST {"text", "emotion"?, "interrupt"?}
+/v1/emote         POST {"emotion"}
+/v1/interrupt     POST
+/v1/event         POST a brain-shaped event, as if it came from the tap (dev)
+/v1/status        GET
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hmac
+import json
+import logging
+
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse
+from starlette.routing import Mount, Route, WebSocketRoute
+from starlette.staticfiles import StaticFiles
+from starlette.websockets import WebSocket, WebSocketDisconnect
+
+from . import emotion as emo
+from .config import Settings
+from .persona import load_persona
+from .runtime import Character
+from .speech.tts import make_tts
+from .stage.olv import OLVStage, load_model_info
+
+log = logging.getLogger("lunamoth.app")
+
+LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient"}
+
+NO_FRONTEND = """<!doctype html><meta charset=utf-8><title>LunaMoth</title>
+<body style="font-family:system-ui;max-width:40em;margin:4em auto;line-height:1.5">
+<h1>LunaMoth is running</h1>
+<p>No Live2D frontend is configured. Set <code>LUNAMOTH_OLV_DIR</code> to an
+Open-LLM-VTuber checkout (with its <code>frontend</code> submodule) and restart.</p>
+<p>Status: <a href="/v1/status">/v1/status</a></p></body>"""
+
+
+def build_app(settings: Settings, character: Character) -> Starlette:
+    stage = character.stage
+
+    def allowed(conn) -> bool:
+        host = conn.client.host if conn.client else ""
+        if host not in LOOPBACK:
+            return False
+        if not settings.token:
+            return True
+        auth = conn.headers.get("authorization", "")
+        given = auth[7:] if auth.lower().startswith("bearer ") else conn.query_params.get("token", "")
+        return hmac.compare_digest(given, settings.token)
+
+    async def body(request: Request) -> dict:
+        try:
+            data = await request.json()
+        except (ValueError, json.JSONDecodeError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def denied() -> JSONResponse:
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+
+    async def say(request: Request):
+        if not allowed(request):
+            return denied()
+        d = await body(request)
+        text = str(d.get("text", "")).strip()
+        if not text:
+            return JSONResponse({"error": "text is required"}, status_code=400)
+        em = d.get("emotion")
+        if em is not None and em not in emo.EMOTIONS:
+            return JSONResponse({"error": f"emotion must be one of {', '.join(emo.EMOTIONS)}"}, status_code=400)
+        line = await character.say(text, em, bool(d.get("interrupt")))
+        return JSONResponse(
+            {"queued": line is not None, "text": line.text if line else "", "emotion": line.emotion if line else None}
+        )
+
+    async def emote(request: Request):
+        if not allowed(request):
+            return denied()
+        em = (await body(request)).get("emotion")
+        if em not in emo.EMOTIONS:
+            return JSONResponse({"error": f"emotion must be one of {', '.join(emo.EMOTIONS)}"}, status_code=400)
+        await stage.emote(em)
+        return JSONResponse({"ok": True})
+
+    async def interrupt(request: Request):
+        if not allowed(request):
+            return denied()
+        await character.speaker.interrupt("api")
+        return JSONResponse({"ok": True})
+
+    async def event(request: Request):
+        if not allowed(request):
+            return denied()
+        d = await body(request)
+        if "type" not in d:
+            return JSONResponse({"error": "an event has a type"}, status_code=400)
+        actions = await character.feed(d)
+        return JSONResponse({"actions": [type(a).__name__ for a in actions]})
+
+    async def status(request: Request):
+        if not allowed(request):
+            return denied()
+        return JSONResponse(character.status())
+
+    async def tap(ws: WebSocket):
+        if not allowed(ws):
+            await ws.close(code=4403)
+            return
+        await ws.accept()
+        try:
+            while True:
+                try:
+                    msg = json.loads(await ws.receive_text())
+                except ValueError:
+                    continue
+                if isinstance(msg, dict):
+                    await character.feed(msg)
+        except WebSocketDisconnect:
+            pass
+
+    async def no_frontend(request: Request):
+        return HTMLResponse(NO_FRONTEND)
+
+    routes: list = [
+        Route("/v1/say", say, methods=["POST"]),
+        Route("/v1/emote", emote, methods=["POST"]),
+        Route("/v1/interrupt", interrupt, methods=["POST"]),
+        Route("/v1/event", event, methods=["POST"]),
+        Route("/v1/status", status, methods=["GET"]),
+        WebSocketRoute("/v1/tap", tap),
+    ]
+    if hasattr(stage, "serve"):
+        routes.append(WebSocketRoute("/client-ws", stage.serve))
+    olv = settings.olv_dir
+    if olv and (olv / "live2d-models").is_dir():
+        routes.append(Mount("/live2d-models", StaticFiles(directory=olv / "live2d-models"), name="live2d"))
+    if olv and (olv / "backgrounds").is_dir():
+        routes.append(Mount("/bg", StaticFiles(directory=olv / "backgrounds"), name="backgrounds"))
+    if olv and (olv / "frontend" / "index.html").is_file():
+        routes.append(Mount("/", StaticFiles(directory=olv / "frontend", html=True), name="frontend"))
+    else:
+        routes.append(Route("/", no_frontend))
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app):
+        character.speaker.start()
+        try:
+            yield
+        finally:
+            await character.speaker.stop()
+
+    return Starlette(routes=routes, lifespan=lifespan)
+
+
+def create(settings: Settings | None = None) -> tuple[Starlette, Character]:
+    settings = settings or Settings.from_env()
+    persona = load_persona(settings.card)
+    stage = OLVStage(
+        load_model_info(settings.olv_dir, settings.live2d_model), name=persona.name, emotion_map=persona.emotion_map
+    )
+    character = Character(persona, make_tts(settings, persona.voice), stage, acks=settings.acks)
+
+    async def from_frontend(text: str) -> None:
+        log.info("typed in the frontend: %s", text)
+        await stage.subtitle(text, "user")
+
+    stage.on_user_text = from_frontend
+    return build_app(settings, character), character

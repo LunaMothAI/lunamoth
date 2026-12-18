@@ -1,3 +1,5 @@
+> **This is LunaMoth 月蛾**, a fork of Freefall that gives it a voice and a face: what Freefall would write on screen is spoken through TTS by a Live2D character who stops when you talk over her. Start at **[LUNAMOTH.md](LUNAMOTH.md)**. Everything below is upstream Freefall's README.
+
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/freefall-logo-dark.png">

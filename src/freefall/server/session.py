@@ -29,6 +29,7 @@ from ..commands import PIXELS
 from ..config import split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
+from ..character_tap import get_tap as get_character_tap
 from ..clock import SessionClock
 from ..commands import MAX_TYPE_CHARS, quote
 from ..decide import Question, get_decider
@@ -392,6 +393,7 @@ class Session:
             self.telemetry = Telemetry(cfg.runs_dir, self.clock, session_id=self.id)
 
     async def emit(self, kind, **data):
+        get_character_tap().publish(kind, data)  # no-op unless FREEFALL_CHARACTER_TAP is set
         if self.ws is not None:
             await self.ws.send(
                 json.dumps(

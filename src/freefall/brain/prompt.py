@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from .. import persona
 from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN
 from ..platforms import PLATFORM_NAMES, local_platform, resolve_platform
 from ..types import Frame
@@ -295,9 +296,9 @@ def system_prompt(
     seen = DRAW_VISIBLE_NOTE if draw and draw_visible else ""
     if guide:
         el = (GUIDE_ELEMENT_PROMPT + (DRAW_ELEMENT_PROMPT if draw else "")) if elements else ""
-        return prompt + el + seen + _language_hint(language)
+        return persona.apply(prompt + el + seen + _language_hint(language))
     el = (ELEMENT_PROMPT + (DRAW_ELEMENT_PROMPT if draw else "")) if elements else ""
-    return prompt + el + (POINT_PROMPT if pointer else "") + seen + _language_hint(language)
+    return persona.apply(prompt + el + (POINT_PROMPT if pointer else "") + seen + _language_hint(language))
 
 
 def build_context(

@@ -89,6 +89,13 @@ def _no_real_speech_models(tmp_path_factory: pytest.TempPathFactory, monkeypatch
 
 
 @pytest.fixture(autouse=True)
+def _no_lunamoth_from_the_environment(monkeypatch: pytest.MonkeyPatch):
+    """LunaMoth: a card or tap set in the developer's shell must not change upstream tests."""
+    monkeypatch.delenv("LUNAMOTH_CARD", raising=False)
+    monkeypatch.delenv("FREEFALL_CHARACTER_TAP", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _acting_lock_per_test(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):
     """A live brain takes the acting lock (safety/acting.py): each test gets
     its own, never the one in the real home folder."""
