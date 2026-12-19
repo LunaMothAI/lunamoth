@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import NaturalLanguage
 
 /// Spoken replies: every `say` line is spoken as it arrives.
 ///
@@ -76,9 +77,44 @@ public final class SystemSpeech: SpeechEngine {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return nil }
         let u = AVSpeechUtterance(string: t)
-        u.voice = voice
+        u.voice = voice ?? Self.voice(for: t)
         u.rate = rate
         return u
+    }
+
+    /// The voice for a line when the user kept Default: nil (the system voice)
+    /// unless the line is clearly in another language that has an installed
+    /// voice. The system voice skips what it cannot read, so on a Mac set to
+    /// English a Chinese reply rendered as silence and a mixed one as its
+    /// Latin words only. A voice the user picked is never replaced.
+    static func voice(for text: String, system: String = AVSpeechSynthesisVoice.currentLanguageCode())
+        -> AVSpeechSynthesisVoice?
+    {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        guard let (language, confidence) = recognizer.languageHypotheses(withMaximum: 1).first,
+              confidence >= 0.6
+        else { return nil }
+        let code: String
+        switch language {
+        case .simplifiedChinese: code = "zh-CN"
+        case .traditionalChinese: code = "zh-TW"
+        default: code = language.rawValue
+        }
+        guard primaryLanguage(code) != primaryLanguage(system) else { return nil }
+        return installedVoice(language: code)
+    }
+
+    /// An installed voice for a BCP 47 code ("ja", "zh-CN"): the system's pick
+    /// for it, else any voice of the same language.
+    static func installedVoice(language code: String) -> AVSpeechSynthesisVoice? {
+        if let v = AVSpeechSynthesisVoice(language: code) { return v }
+        let primary = primaryLanguage(code)
+        return AVSpeechSynthesisVoice.speechVoices().first { primaryLanguage($0.language) == primary }
+    }
+
+    static func primaryLanguage(_ code: String) -> String {
+        String(code.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first ?? "")
     }
 
     public func speak(_ text: String) {
