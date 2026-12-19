@@ -312,18 +312,18 @@ bench-report: venv
 OLV ?= ../upstream/Open-LLM-VTuber
 LUNAMOTH_TESTS := tests/test_character_tap.py tests/test_lunamoth_core.py tests/test_lunamoth_runtime.py \
 	tests/test_lunamoth_persona_prompt.py tests/test_lunamoth_brain_e2e.py \
-	tests/test_lunamoth_cards.py tests/test_lunamoth_live2d.py
+	tests/test_lunamoth_cards.py tests/test_lunamoth_live2d.py tests/test_lunamoth_live_settings.py
 
 .PHONY: lunamoth lunamoth-demo lunamoth-test pet pet-app
 lunamoth:
 	.venv/bin/lunamoth serve --olv-dir $(OLV)
 
-# The desktop pet: build it if needed and open it (it starts the services itself).
+# LunaMoth.app (Freefall's app with the character layer): build it if needed and open it.
 pet:
 	scripts/lunamoth_up.sh
 
 pet-app:
-	pet/build.sh
+	app/scripts/lunamoth-app.sh release
 
 lunamoth-demo:
 	.venv/bin/python scripts/lunamoth_demo.py

@@ -15,7 +15,7 @@ struct ModelRow: Identifiable, Equatable {
     var installed: Bool
 
     var displayTitle: String { uiLang == .zh && titleZh != title ? "\(titleZh) \(title)" : title }
-    var displayNote: String { T(noteZh, note) }
+    var displayNote: String { L(noteZh, note) }
 }
 
 final class ModelStore: ObservableObject {
@@ -24,8 +24,8 @@ final class ModelStore: ObservableObject {
     @Published var progress: [String: Double] = [:]
     @Published var error = ""
 
-    let store: SettingsStore
-    init(store: SettingsStore) {
+    let store: CharacterStore
+    init(store: CharacterStore) {
         self.store = store
         refresh()
     }
@@ -57,7 +57,7 @@ final class ModelStore: ObservableObject {
         }) { [weak self] lines, ok in
             guard let self else { return }
             self.progress[id] = nil
-            if !ok { self.error = Self.message(lines) ?? T("下载失败", "Download failed") }
+            if !ok { self.error = Self.message(lines) ?? L("下载失败", "Download failed") }
             self.refresh { done?(ok) }
         }
     }
@@ -67,7 +67,7 @@ final class ModelStore: ObservableObject {
         run(["import", url.path]) { [weak self] lines, ok in
             guard let self else { return }
             let id = lines.compactMap { Self.json($0) }.first { $0["event"] as? String == "done" }?["id"] as? String
-            if !ok { self.error = Self.message(lines) ?? T("导入失败", "Import failed") }
+            if !ok { self.error = Self.message(lines) ?? L("导入失败", "Import failed") }
             self.refresh { done?(ok ? id : nil) }
         }
     }
@@ -89,7 +89,7 @@ final class ModelStore: ObservableObject {
     private func run(_ args: [String], line: (([String: Any]) -> Void)? = nil,
                      done: @escaping ([String], Bool) -> Void) {
         guard let exe = store.bin("lunamoth") else {
-            error = T("找不到 .venv/bin/lunamoth", "Cannot find .venv/bin/lunamoth")
+            error = L("找不到 .venv/bin/lunamoth", "Cannot find .venv/bin/lunamoth")
             done([], false)
             return
         }
@@ -135,79 +135,4 @@ func runTool(_ exe: URL, _ args: [String], env extra: [String: String],
         }
     }
     do { try p.run() } catch { DispatchQueue.main.async { done([], -1) } }
-}
-
-/// OpenRouter's public model list, filtered to models that take images and call tools
-/// (`freefall models`; no key is sent).
-final class ModelCatalog: ObservableObject {
-    struct Entry: Identifiable, Hashable { let id: String; let name: String; let tested: Bool }
-    @Published var entries: [Entry] = []
-    @Published var loading = false
-    @Published var error = ""
-    @Published var fetched = ""
-    let store: SettingsStore
-    init(store: SettingsStore) { self.store = store }
-
-    func load(refresh: Bool = false) {
-        guard !loading, let exe = store.bin("freefall") else { return }
-        loading = true
-        error = ""
-        var args = ["models", "--provider", "openrouter", "--vision", "--tools", "--json"]
-        if refresh { args.append("--refresh") }
-        runTool(exe, args, env: store.toolEnv) { [weak self] lines, status in
-            guard let self else { return }
-            self.loading = false
-            let text = lines.joined(separator: "\n")
-            guard status == 0, let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
-                  let models = obj["models"] as? [[String: Any]]
-            else {
-                self.error = T("无法获取模型列表", "Could not load the model list")
-                return
-            }
-            self.fetched = obj["fetched_at"] as? String ?? ""
-            self.entries = models.compactMap { m in
-                guard let id = m["id"] as? String else { return nil }
-                return Entry(id: id, name: m["name"] as? String ?? id, tested: m["tested"] as? Bool ?? false)
-            }
-        }
-    }
-}
-
-/// Freefall's on-device speech models (`freefall speech-model status|install`).
-final class SpeechModels: ObservableObject {
-    @Published var status: [String: String] = [:]  // spec -> ready | missing
-    @Published var note = ""  // unavailable | needs-runtime | ""
-    @Published var installing: String?
-    @Published var progress = 0.0
-    @Published var error = ""
-    let store: SettingsStore
-    init(store: SettingsStore) { self.store = store }
-
-    func refresh() {
-        guard let exe = store.bin("freefall") else { return }
-        runTool(exe, ["speech-model", "status"], env: store.toolEnv) { [weak self] lines, _ in
-            guard let self else { return }
-            var got: [String: String] = [:]
-            self.note = ""
-            for l in lines {
-                let parts = l.split(separator: " ").map(String.init)
-                if parts.count == 2 { got[parts[0]] = parts[1] } else if parts.count == 1 { self.note = parts[0] }
-            }
-            self.status = got
-        }
-    }
-
-    func install(_ spec: String) {
-        guard installing == nil, let exe = store.bin("freefall") else { return }
-        installing = spec
-        progress = 0
-        error = ""
-        runTool(exe, ["speech-model", "install", spec], env: store.toolEnv, line: { [weak self] l in
-            if l.hasPrefix("progress "), let v = Double(l.dropFirst(9)) { self?.progress = v }
-            if l.hasPrefix("error ") { self?.error = String(l.dropFirst(6)) }
-        }) { [weak self] _, _ in
-            self?.installing = nil
-            self?.refresh()
-        }
-    }
 }

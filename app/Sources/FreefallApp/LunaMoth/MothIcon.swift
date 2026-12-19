@@ -5,7 +5,7 @@
 import AppKit
 
 enum MothIcon {
-    // SVG path data copied from pet/Assets/trayTemplate.svg (viewBox 262 290 500 520).
+    // SVG path data copied from app/Resources/LunaMothTray.svg (viewBox 262 290 500 520).
     private static let halfMoth = [
         "M 506 402 C 490 360 470 328 442 308 C 470 318 496 352 510 394 Z",
         "M 507 436 C 460 408 380 360 318 342 C 290 334 276 344 280 366 C 288 412 330 472 394 508 C 442 535 486 542 504 532 Z",

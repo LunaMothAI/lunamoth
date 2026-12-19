@@ -34,7 +34,7 @@ public final class MemoryStore {
     public private(set) var contents = Contents()
 
     public static var defaultDirectory: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".freefall")
+        AppHome.data
     }
 
     public init(directory: URL = MemoryStore.defaultDirectory) {

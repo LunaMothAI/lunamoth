@@ -67,9 +67,9 @@ struct CardDraft: Equatable {
 final class CardLibrary: ObservableObject {
     @Published private(set) var entries: [CardEntry] = []
     @Published var error = ""
-    let store: SettingsStore
+    let store: CharacterStore
 
-    init(store: SettingsStore) {
+    init(store: CharacterStore) {
         self.store = store
         refresh()
     }
@@ -156,7 +156,7 @@ final class CardLibrary: ObservableObject {
     func importCard(from url: URL) {
         error = ""
         guard let card = Self.readV2(url.path), let name = (card["data"] as? [String: Any])?["name"] as? String else {
-            error = T("无法读取这张角色卡：需要 Character Card V1/V2/V3 的 JSON，或内嵌卡片数据的 PNG。",
+            error = L("无法读取这张角色卡：需要 Character Card V1/V2/V3 的 JSON，或内嵌卡片数据的 PNG。",
                       "Cannot read this card: it must be Character Card V1/V2/V3 JSON, or a PNG with card data.")
             return
         }
@@ -175,7 +175,7 @@ final class CardLibrary: ObservableObject {
     func save(_ draft: CardDraft, editing entry: CardEntry?) -> Bool {
         error = ""
         guard !draft.name.trimmingCharacters(in: .whitespaces).isEmpty else {
-            error = T("名称不能为空。", "The name is required.")
+            error = L("名称不能为空。", "The name is required.")
             return false
         }
         var card = entry.flatMap { Self.readV2($0.path) } ?? Self.normalize(["name": draft.name])!
@@ -213,30 +213,30 @@ struct CardEditor: View {
         VStack(spacing: 0) {
             Form {
                 Section {
-                    TextField(T("名称", "Name"), text: $draft.name)
-                    TextField(T("简介", "Tagline"), text: $draft.tagline)
-                    TextField(T("用户称呼", "User name"), text: $draft.userName, prompt: Text("{{user}}"))
+                    TextField(L("名称", "Name"), text: $draft.name)
+                    TextField(L("简介", "Tagline"), text: $draft.tagline)
+                    TextField(L("用户称呼", "User name"), text: $draft.userName, prompt: Text("{{user}}"))
                 } footer: {
                     if entry?.builtin == true {
-                        Footnote(T("内置角色卡不会被修改，保存后作为新角色卡添加到列表。",
+                        Footnote(L("内置角色卡不会被修改，保存后作为新角色卡添加到列表。",
                                    "Built-in cards are not changed: saving adds a new card to the list."))
                     }
                 }
-                field(T("开场白", "First message"), "first_mes", $draft.firstMes, 50)
-                field(T("描述", "Description"), "description", $draft.description, 90)
-                field(T("性格", "Personality"), "personality", $draft.personality, 40)
-                field(T("场景", "Scenario"), "scenario", $draft.scenario, 40)
-                field(T("系统提示词", "System prompt"), "system_prompt", $draft.systemPrompt, 90)
-                field(T("对话示例", "Example dialogue"), "mes_example", $draft.mesExample, 90)
-                field(T("历史后指令", "Post-history instructions"), "post_history_instructions", $draft.postHistory, 40)
+                field(L("开场白", "First message"), "first_mes", $draft.firstMes, 50)
+                field(L("描述", "Description"), "description", $draft.description, 90)
+                field(L("性格", "Personality"), "personality", $draft.personality, 40)
+                field(L("场景", "Scenario"), "scenario", $draft.scenario, 40)
+                field(L("系统提示词", "System prompt"), "system_prompt", $draft.systemPrompt, 90)
+                field(L("对话示例", "Example dialogue"), "mes_example", $draft.mesExample, 90)
+                field(L("历史后指令", "Post-history instructions"), "post_history_instructions", $draft.postHistory, 40)
             }
             .formStyle(.grouped)
             Divider()
             HStack {
                 if !library.error.isEmpty { Text(library.error).foregroundStyle(.red).font(.callout) }
                 Spacer()
-                Button(T("取消", "Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(T("保存", "Save")) { if library.save(draft, editing: entry) { dismiss() } }
+                Button(L("取消", "Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("保存", "Save")) { if library.save(draft, editing: entry) { dismiss() } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
             }

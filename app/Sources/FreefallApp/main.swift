@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateItem.action = #selector(UpdateController.menuAction)
         appMenu.addItem(updateItem)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Freefall", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit LunaMoth", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
         let editItem = NSMenuItem()
@@ -81,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.target = self
         item.button?.action = #selector(togglePopover)
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        item.button?.setAccessibilityLabel("Freefall")
+        item.button?.setAccessibilityLabel("LunaMoth")
         statusItem = item
 
         popover.behavior = .transient
@@ -101,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self.show("disclosure")
         }
 
+        startLunaMoth()
         state.runOnboarding = { [weak self] in self?.rerunOnboarding() }
         state.shortcutsChanged = { [weak self] in self?.registerShortcuts() }
         registerShortcuts()
@@ -319,7 +320,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             : (held ? SystemShortcuts.note(talk) : nil)
     }
 
+    /// LunaMoth: the pet on the desktop, the LunaMoth service behind it, and the hook for checks.
+    func startLunaMoth() {
+        let pet = PetController.shared
+        pet.openSettings = { [weak self] pane in self?.openSettings(pane) }
+        pet.ask = { [weak self] text in self?.state.ask(text) }
+        pet.start()
+        LunaDebug.install(openSettings: { [weak self] pane in self?.openSettings(pane) },
+                          settingsWindow: { [weak self] in self?.windows["settings"] },
+                          statusMenu: { [weak self] in self?.statusMenu() ?? NSMenu() })
+    }
+
+    /// Settings, on a pane.
+    func openSettings(_ pane: SettingsView.Pane?) {
+        show("settings")
+        if let pane {
+            DispatchQueue.main.async { NotificationCenter.default.post(name: .lunaMothShowPane, object: pane) }
+        }
+    }
+
     func applicationWillTerminate(_ n: Notification) {
+        PetController.shared.stop()  // only stops a LunaMoth service this app started
         state.session?.close()
         state.cancelChatGPTSignIn?()  // a `codex login` still waiting stops with the app
         state.brain.stop()  // only stops a brain this app started
@@ -382,10 +403,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
             m.addItem(.separator())
         }
+        for i in PetController.shared.statusItems() { m.addItem(i) }
+        m.addItem(.separator())
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettingsWindow), keyEquivalent: ",")
         settings.target = self
         m.addItem(settings)
-        m.addItem(withTitle: "Quit Freefall", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        m.addItem(withTitle: "Quit LunaMoth", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return m
     }
 
@@ -465,27 +488,20 @@ enum AppWindows {
 
 /// Menu-bar icon: template outline, with an orange dot during tasks or microphone capture.
 enum StatusIcon {
+    /// LunaMoth's moth (template), with an orange dot during tasks or microphone capture.
     static func image(running: Bool) -> NSImage {
-        let size = NSSize(width: 18, height: 18)
-        let img = NSImage(size: size, flipped: true) { _ in
-            let k: CGFloat = 14 / 28
-            let p = NSBezierPath()
-            func pt(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: 2 + x * k, y: 2 + y * k) }
-            p.move(to: pt(3, 3))
-            p.line(to: pt(18.43, 7.34))
-            p.appendArc(withCenter: pt(16, 16), radius: 9 * k, startAngle: atan2(7.34 - 16, 18.43 - 16) * 180 / .pi,
-                        endAngle: atan2(18.43 - 16, 7.34 - 16) * 180 / .pi, clockwise: false)
-            p.close()
-            p.lineWidth = 1.4
-            NSColor.black.setStroke()
-            p.stroke()
-            if running {
-                NSColor(srgbRed: 1, green: 0.384, blue: 0.2, alpha: 1).setFill()
-                NSBezierPath(ovalIn: NSRect(x: 13, y: 13, width: 4, height: 4)).fill()
-            }
+        let moth = MothIcon.image(height: 17)
+        guard running else { return moth }
+        let img = NSImage(size: moth.size, flipped: false) { rect in
+            // The template moth tinted like menu bar text, then the dot.
+            NSColor.labelColor.setFill()
+            rect.fill()
+            moth.draw(in: rect, from: .zero, operation: .destinationIn, fraction: 1)
+            NSColor(srgbRed: 1, green: 0.384, blue: 0.2, alpha: 1).setFill()
+            NSBezierPath(ovalIn: NSRect(x: rect.maxX - 5, y: 0, width: 5, height: 5)).fill()
             return true
         }
-        img.isTemplate = !running
+        img.isTemplate = false
         return img
     }
 }
@@ -540,6 +556,7 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
 } else if let i = argv.firstIndex(of: "--self-test"), i + 1 < argv.count {
     SelfTest.run(outDir: argv[i + 1])
 } else {
+    LunaHome.boot()  // before AppState: the brain it starts inherits LunaMoth's environment
     let delegate = AppDelegate()
     app.delegate = delegate
     app.setActivationPolicy(.accessory)

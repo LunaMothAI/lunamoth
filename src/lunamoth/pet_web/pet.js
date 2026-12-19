@@ -384,7 +384,10 @@
   ask.addEventListener("submit", (e) => {
     e.preventDefault();
     const text = askInput.value.trim();
-    if (text) send({ type: "text", text });
+    if (text) {
+      send({ type: "text", text });  // shown in her bubble
+      if (native) native.postMessage({ ask: text });  // the app hands it to Freefall as a request
+    }
     askInput.value = "";
     setAsk(false);
   });
