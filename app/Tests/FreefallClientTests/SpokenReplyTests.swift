@@ -89,4 +89,14 @@ import Testing
         #expect(seconds > 1.5, "rendered \(seconds) s")
         #expect(r.peak > 0.05)
     }
+
+    /// Short confirmations: the recognizer splits them between Simplified and
+    /// Traditional Chinese, under 0.6 each (reported in #2344).
+    @Test(.enabled(if: hasChineseVoice), arguments: ["好的", "已完成", "文件已保存。"])
+    func aShortChineseConfirmationIsSpoken(_ line: String) async throws {
+        let u = try #require(SystemSpeech().utterance(line))
+        #expect(u.voice.map { SystemSpeech.primaryLanguage($0.language) } == "zh")
+        let r = await Self.render(u, to: nil)
+        #expect(r.peak > 0.05, "\(line): peak \(r.peak)")
+    }
 }

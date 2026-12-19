@@ -92,17 +92,24 @@ public final class SystemSpeech: SpeechEngine {
     {
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(text)
-        guard let (language, confidence) = recognizer.languageHypotheses(withMaximum: 1).first,
-              confidence >= 0.6
-        else { return nil }
-        let code: String
-        switch language {
-        case .simplifiedChinese: code = "zh-CN"
-        case .traditionalChinese: code = "zh-TW"
-        default: code = language.rawValue
-        }
-        guard primaryLanguage(code) != primaryLanguage(system) else { return nil }
+        let hypotheses = recognizer.languageHypotheses(withMaximum: 8)
+        guard let top = hypotheses.max(by: { $0.value < $1.value }) else { return nil }
+        let code = languageCode(top.key)
+        // A short reply in Chinese splits its confidence between Simplified and
+        // Traditional ("好的": 0.57 + 0.43), so the scripts of one language count
+        // together; the top one still picks the voice.
+        let confidence = hypotheses.filter { primaryLanguage(languageCode($0.key)) == primaryLanguage(code) }
+            .reduce(0) { $0 + $1.value }
+        guard confidence >= 0.6, primaryLanguage(code) != primaryLanguage(system) else { return nil }
         return installedVoice(language: code)
+    }
+
+    static func languageCode(_ language: NLLanguage) -> String {
+        switch language {
+        case .simplifiedChinese: return "zh-CN"
+        case .traditionalChinese: return "zh-TW"
+        default: return language.rawValue
+        }
     }
 
     /// An installed voice for a BCP 47 code ("ja", "zh-CN"): the system's pick
