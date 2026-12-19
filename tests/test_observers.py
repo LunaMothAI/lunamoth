@@ -15,12 +15,13 @@ import json
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import freefall.server as server
 from freefall.config import Config
 from freefall.server import Hub
 from freefall.server import observers as obs
-from freefall.server.session import Session
+from freefall.server.session import Session, failure_note
 
 from ws_test_server import socket_dir
 
@@ -142,6 +143,43 @@ def test_a_slow_observer_is_dropped_not_buffered():
             o.publish({"type": "say", "id": f"evt_{i}", "session": "s", "ts": 0, "data": {"text": str(i)}})
         assert len(o) == 0
         assert q.get_nowait() is None and q.empty()  # backlog gone; its stream says so and ends
+
+    asyncio.run(run())
+
+
+def test_a_failed_task_reaches_an_observer_without_its_notes():
+    """A status overlay gets the stopped task, never the failure message the
+    task keeps in its notes (the app still gets them): errors stay between
+    the brain and the app."""
+
+    class App:
+        def __init__(self):
+            self.sent: list[dict] = []
+
+        async def send(self, raw):
+            self.sent.append(json.loads(raw))
+
+    async def run():
+        o = obs.Observers()
+        q: asyncio.Queue = asyncio.Queue(8)
+        o._queues.add(q)
+        app = App()
+        s = Session(Config(provider="fake", decider="fake"), ws=app, observers=o)
+        try:
+            t = s.tasks.add("Write to Sam")
+            await s.publish_tasks()
+            s.tasks.note_for(t.id, failure_note(SimpleNamespace(status="error", summary=""), "synthetic diagnostic"))
+            s.stopped.add(t.id)
+            await s.emit("error", code="error", message="synthetic diagnostic")
+            await s.publish_tasks()
+        finally:
+            await s.close()
+        seen = [json.loads(q.get_nowait()) for _ in range(q.qsize())]
+        assert [e["type"] for e in seen] == ["task.updated", "task.updated"]
+        assert seen[-1]["data"] == {"task_id": t.id, "title": "Write to Sam", "state": "stopped", "origin": "model"}
+        assert "synthetic diagnostic" not in json.dumps(seen)
+        app_update = [e for e in app.sent if e["type"] == "task.updated"][-1]
+        assert app_update["data"]["notes"] == ["synthetic diagnostic"]
 
     asyncio.run(run())
 

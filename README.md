@@ -383,7 +383,7 @@ Run `freefall serve` with the app connected and the MCP server drives the app th
 
 ### Follow what it says and does (read only)
 
-`freefall events` prints what the app shows, one JSON line per event, in the same envelope the app gets (`type`, `id`, `session`, `ts`, `data`): replies (`say`), tasks (`task.updated`, without the routine's steps), the status label (`computer.label.updated`) and Live mode's voice state and transcripts (`live.state`, `live.activity`, `live.transcript`). Commands, typed text, screen frames, drawings, confirmations, memory and errors are never sent. Use it for captions, a streaming overlay, an avatar that speaks the replies or a status light.
+`freefall events` prints what the app shows, one JSON line per event, in the same envelope the app gets (`type`, `id`, `session`, `ts`, `data`): replies (`say`), tasks (`task.updated`, without its notes or the routine's steps), the status label (`computer.label.updated`) and Live mode's voice state and transcripts (`live.state`, `live.activity`, `live.transcript`). Commands, typed text, screen frames, drawings, confirmations, memory and errors are never sent. Use it for captions, a streaming overlay, an avatar that speaks the replies or a status light.
 
 ```bash
 freefall events

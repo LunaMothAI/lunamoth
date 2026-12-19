@@ -34,8 +34,10 @@ OBSERVED = frozenset(
 )
 
 # Fields dropped from an observed event: a routine candidate carries the
-# steps of the task, typed text included.
-_DROPPED = {"task.updated": ("routine",)}
+# steps of the task, typed text included, and a task's notes carry its run's
+# summary or its failure message (errors never leave). An observer still gets
+# the task's id, title, state and origin.
+_DROPPED = {"task.updated": ("routine", "notes")}
 
 # Events held for one slow observer before it is dropped (it can reconnect).
 QUEUE_SIZE = 256
