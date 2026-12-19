@@ -198,6 +198,82 @@ def test_brain_shutdown_ends_a_subscription():
     asyncio.run(run())
 
 
+def _children(before):
+    """The tasks a subscription started (its wait for the next event and for the observer to leave)."""
+    return asyncio.all_tasks() - before - {asyncio.current_task()}
+
+
+def test_brain_shutdown_leaves_no_task_of_the_subscription_behind():
+    """An idle subscriber is waiting on its queue when the brain shuts down:
+    cancel_control cancels the stream during asyncio.wait, and the wait for the
+    next event must end with it, not linger until the loop is torn down."""
+
+    async def run():
+        hub = _hub()
+        async with control(hub) as path:
+            before = asyncio.all_tasks()
+            reader, writer, _ = await _subscribe(path)
+            await _until(lambda: len(hub.observers) == 1)
+            children = [t for t in _children(before) if t not in hub._control_tasks]
+            assert children and not any(t.done() for t in children)
+            async with asyncio.timeout(3):
+                await hub.cancel_control()
+                assert await reader.readline() == b""
+            assert all(t.done() for t in children)
+            writer.close()
+
+    asyncio.run(run())
+
+
+def test_every_way_a_subscription_ends_leaves_no_task_behind():
+    """Cancelled, the observer leaving, or falling behind: the stream's own
+    tasks are done when it returns, and a cancellation still reaches the caller."""
+
+    async def subscribe(o):
+        reader = asyncio.StreamReader()
+        writer = _Sink()
+        before = asyncio.all_tasks()
+        stream = asyncio.ensure_future(o.stream(reader, writer))
+        await _until(lambda: len(o) == 1 and len(_children(before)) == 3)
+        return reader, stream, [t for t in _children(before) if t is not stream]
+
+    async def run():
+        o = obs.Observers()
+        # Cancelled while it waits for the next event.
+        _, stream, children = await subscribe(o)
+        stream.cancel()
+        try:
+            await stream
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("the cancellation was swallowed")
+        assert stream.cancelled() and all(t.done() for t in children) and len(o) == 0
+        # The observer closes its end.
+        reader, stream, children = await subscribe(o)
+        reader.feed_eof()
+        await asyncio.wait_for(stream, 3)
+        assert all(t.done() for t in children) and len(o) == 0
+        # Too slow: told so and dropped.
+        _, stream, children = await subscribe(o)
+        next(iter(o._queues)).put_nowait(None)
+        await asyncio.wait_for(stream, 3)
+        assert all(t.done() for t in children) and len(o) == 0
+
+    asyncio.run(run())
+
+
+class _Sink:
+    def __init__(self):
+        self.lines: list[bytes] = []
+
+    def write(self, data: bytes) -> None:
+        self.lines.append(data)
+
+    async def drain(self) -> None:
+        pass
+
+
 def test_freefall_events_prints_each_event(monkeypatch):
     async def run():
         hub = _hub()

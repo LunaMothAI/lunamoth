@@ -74,6 +74,7 @@ class Observers:
         q: asyncio.Queue = asyncio.Queue(QUEUE_SIZE)
         self._queues.add(q)
         gone = asyncio.ensure_future(_closed(reader))
+        nxt = None
         try:
             writer.write(json.dumps({"subscribed": sorted(OBSERVED)}).encode() + b"\n")
             await writer.drain()
@@ -81,7 +82,6 @@ class Observers:
                 nxt = asyncio.ensure_future(q.get())
                 done, _ = await asyncio.wait({nxt, gone}, return_when=asyncio.FIRST_COMPLETED)
                 if gone in done:
-                    nxt.cancel()
                     return
                 line = nxt.result()
                 if line is None:
@@ -91,8 +91,13 @@ class Observers:
                 writer.write(line.encode() + b"\n")
                 await writer.drain()
         finally:
+            # Cancelled (brain shutdown) or not, both waits end here: one left
+            # pending on the queue would outlive the subscription.
             self._queues.discard(q)
-            gone.cancel()
+            children = [t for t in (nxt, gone) if t is not None]
+            for t in children:
+                t.cancel()
+            await asyncio.gather(*children, return_exceptions=True)
 
 
 async def _closed(reader: asyncio.StreamReader) -> None:
