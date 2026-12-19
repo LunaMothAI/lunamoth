@@ -120,9 +120,7 @@ public final class KeyboardLayout {
         // For non-Latin layouts (e.g. Cyrillic/Kazakh), merge ASCII-capable
         // fallback keys so Latin shortcuts like `cmd+c` / `cmd+l` still resolve.
         if let ascii = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() {
-            for (k, v) in Self.table(for: ascii, kbdType: kbdType) where next[k] == nil {
-                next[k] = v
-            }
+            next = Self.merge(next, ascii: Self.table(for: ascii, kbdType: kbdType))
         }
 
         lock.lock()
@@ -130,6 +128,25 @@ public final class KeyboardLayout {
         cache = next
         warmed = true
         lock.unlock()
+    }
+
+    /// Main keyboard keys (the codes `buildTable` scans first).
+    static func isMainKey(_ code: UInt16) -> Bool {
+        code <= 50 || code == 93 || code == 94
+    }
+
+    /// The current layout's table with the ASCII-capable layout's keys added:
+    /// a character the current layout lacks, or has only on the keypad, comes
+    /// from the ASCII-capable layout's main keys. A layout that puts full-width
+    /// punctuation on a main key (Pinyin: "。" on the "." key) would otherwise
+    /// type that character on the keypad, a different key to apps.
+    static func merge(_ layout: [String: KeyStroke], ascii: [String: KeyStroke]) -> [String: KeyStroke] {
+        var out = layout
+        for (k, v) in ascii {
+            if let have = out[k], isMainKey(have.code) || !isMainKey(v.code) { continue }
+            out[k] = v
+        }
+        return out
     }
 
     static func buildTable(probe: (UInt16, UInt32) -> String?) -> [String: KeyStroke] {

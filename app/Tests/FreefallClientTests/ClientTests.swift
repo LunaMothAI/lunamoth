@@ -1006,6 +1006,37 @@ import Testing
         }
     }
 
+    @Test func asciiMainKeysWinOverAPinyinLayoutsKeypad() {
+        // Pinyin puts "。" on the "." key, so its own table has "." only on the
+        // keypad (65); "-" stands for any other such key. The ASCII-capable
+        // layout's main keys win; a main key the layout already has stays.
+        let shift = Keys.modifierFlags["shift"]!
+        let pinyin: [String: KeyStroke] = [
+            "a": KeyStroke(code: 0),
+            ".": KeyStroke(code: 65),
+            "-": KeyStroke(code: 78),
+            "/": KeyStroke(code: 44),
+            "。": KeyStroke(code: 47),
+        ]
+        let abc: [String: KeyStroke] = [
+            "a": KeyStroke(code: 0),
+            ".": KeyStroke(code: 47),
+            "-": KeyStroke(code: 27),
+            "/": KeyStroke(code: 75),
+            ">": KeyStroke(code: 47, flags: shift),
+        ]
+        let merged = KeyboardLayout.merge(pinyin, ascii: abc)
+        #expect(merged["."] == KeyStroke(code: 47))
+        #expect(merged["-"] == KeyStroke(code: 27))
+        #expect(merged["/"] == KeyStroke(code: 44))  // the layout's own main key stays
+        #expect(merged[">"] == KeyStroke(code: 47, flags: shift))  // missing: added
+        #expect(merged["。"] == KeyStroke(code: 47))
+        #expect(merged["a"] == KeyStroke(code: 0))
+        // A keypad-only key in both stays the layout's own.
+        #expect(KeyboardLayout.merge(["*": KeyStroke(code: 67)], ascii: ["*": KeyStroke(code: 99)])["*"]
+            == KeyStroke(code: 67))
+    }
+
     @Test func keyboardLayoutResolvesFromBackgroundQueueWithoutCrash() async {
         await MainActor.run { KeyboardLayout.shared.warmUp() }
         let code: UInt16? = await withCheckedContinuation { c in
